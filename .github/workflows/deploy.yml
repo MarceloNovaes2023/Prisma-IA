@@ -21,9 +21,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: "22"
           cache: "npm"
@@ -37,12 +37,24 @@ jobs:
           NODE_OPTIONS: "--max-old-space-size=6144"
           NEXT_TELEMETRY_DISABLED: "1"
 
+      - name: Confirmar saída do build
+        # Fail fast com mensagem clara: se o build não gerou o worker,
+        # o erro aparece aqui no log, e não só no passo de upload do artefato.
+        run: |
+          test -f .open-next/worker.js || { echo "::error::Build não gerou .open-next/worker.js"; ls -la .open-next || true; exit 1; }
+          echo "OK: .open-next/worker.js gerado ($(du -sh .open-next | cut -f1))"
+
       - name: Guardar saída do build
         uses: actions/upload-artifact@v4
         with:
           name: opennext-output
           # a raiz do artefato é o próprio .open-next, então o download restaura igual
           path: .open-next
+          # OBRIGATÓRIO: .open-next começa com ponto (pasta oculta).
+          # Sem isto, o upload-artifact ignora a pasta inteira e falha com
+          # "No files were found with the provided path: .open-next",
+          # mesmo com o build tendo gerado a pasta com sucesso.
+          include-hidden-files: true
           retention-days: 7
           if-no-files-found: error
 
@@ -53,9 +65,9 @@ jobs:
     timeout-minutes: 20
     environment: ${{ inputs.environment }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: "22"
           cache: "npm"
