@@ -29,11 +29,11 @@ export default async function FontesPage({
 }) {
   const params = await searchParams;
   const sources = sourceStatuses();
-  const history = syncHistory(10);
-  const scheduler = schedulerSnapshot();
-  const daily = dailyCollectHealth(14);
-  const health = sourceHealth(30);
-  const insights = latestInsights(6);
+  const history = await syncHistory(10);
+  const scheduler = await schedulerSnapshot();
+  const daily = await dailyCollectHealth(14);
+  const health = await sourceHealth(30);
+  const insights = await latestInsights(6);
   const insightsOn = insightsEnabled();
   const totalInserted = daily.reduce((acc, day) => acc + day.inserted, 0);
   const totalRuns = daily.reduce((acc, day) => acc + day.runs, 0);
@@ -46,7 +46,7 @@ export default async function FontesPage({
       : Math.round(health.reduce((acc, item) => acc + item.avgMs * item.runs, 0) / weightedRuns);
   const maxInserted = Math.max(1, ...daily.map((day) => day.inserted));
   const latencySeries = daily.filter((day) => day.runs > 0).map((day) => day.avgMs);
-  const lease = syncLease();
+  const lease = await syncLease();
   const leaseActive = lease.owner !== null && (lease.expiresAtMs ?? 0) > Date.now();
   const leaseElsewhere = leaseActive && !isOwnLease(lease.owner);
   const leaseHolder = lease.owner ? lease.owner.split(":").slice(0, 2).join(" · ") : "";

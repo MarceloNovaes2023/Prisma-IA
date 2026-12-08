@@ -11,8 +11,8 @@ async function run(request: Request) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
-  const db = getDb();
-  const due = db
+  const db = await getDb();
+  const due = await db
     .prepare(
       `SELECT f.id, f.lead_id, f.step, f.template, l.phone
        FROM followups f JOIN leads l ON l.id = f.lead_id
@@ -26,7 +26,7 @@ async function run(request: Request) {
   for (const row of due) {
     const result = await sendWhatsAppText(row.phone, row.template);
     if (result.ok) sent += 1;
-    db.prepare(
+    await db.prepare(
       "INSERT INTO messages (lead_id, direction, body, status, template_key, provider_id, created_at) VALUES (?, 'out', ?, ?, ?, ?, ?)",
     ).run(
       row.lead_id,
@@ -36,12 +36,12 @@ async function run(request: Request) {
       result.providerId ?? null,
       nowStamp(),
     );
-    db.prepare("UPDATE followups SET status = 'done', sent_at = ? WHERE id = ?").run(nowStamp(), row.id);
-    db.prepare("UPDATE leads SET last_outbound_at = ? WHERE id = ?").run(nowStamp(), row.lead_id);
+    await db.prepare("UPDATE followups SET status = 'done', sent_at = ? WHERE id = ?").run(nowStamp(), row.id);
+    await db.prepare("UPDATE leads SET last_outbound_at = ? WHERE id = ?").run(nowStamp(), row.lead_id);
   }
 
   if (due.length > 0) {
-    db.prepare("INSERT INTO events (lead_id, type, detail, created_at) VALUES (NULL, 'cadence.run', ?, ?)").run(
+    await db.prepare("INSERT INTO events (lead_id, type, detail, created_at) VALUES (NULL, 'cadence.run', ?, ?)").run(
       `Cron · ${sent} follow-ups enviados`,
       nowStamp(),
     );
@@ -51,9 +51,9 @@ async function run(request: Request) {
 }
 
 export async function GET(request: Request) {
-  return run(request);
+  return await run(request);
 }
 
 export async function POST(request: Request) {
-  return run(request);
+  return await run(request);
 }

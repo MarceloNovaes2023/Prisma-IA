@@ -66,7 +66,7 @@ export async function POST(request: Request) {
         )
       : {};
 
-  const result = ingestLead({
+  const result = await ingestLead({
     name,
     phone,
     vertical: vertical.slug,

@@ -33,15 +33,15 @@ export default async function AlertasPage({
   searchParams: Promise<{ envio?: string; estado?: string; msg?: string; fonte?: string }>;
 }) {
   const { envio, estado, msg, fonte } = await searchParams;
-  const sources = deliveredSources();
-  const deliveries = sourceDeliveries({ source: fonte, limit: 40 });
-  const alerts = listAlerts(80);
-  const unread = unreadAlerts();
-  const pending = pendingCounts();
+  const sources = await deliveredSources();
+  const deliveries = await sourceDeliveries({ source: fonte, limit: 40 });
+  const alerts = await listAlerts(80);
+  const unread = await unreadAlerts();
+  const pending = await pendingCounts();
   const destinations = alertDestinations();
   const canEmail = emailConfigured();
   const provider = getProvider();
-  const recent = lastDeliveries(4);
+  const recent = await lastDeliveries(4);
 
   return (
     <div className="mx-auto max-w-[1000px] space-y-4">

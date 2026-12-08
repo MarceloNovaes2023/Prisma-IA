@@ -27,8 +27,8 @@ function contextSize(): number {
 
 type AdRow = { id: number; advertiser: string; headline: string | null; body: string; landing_domain: string | null };
 
-function recentAds(source: string, limit: number): AdRow[] {
-  return radarDb()
+async function recentAds(source: string, limit: number): Promise<AdRow[]> {
+  return await (await radarDb())
     .prepare(
       `SELECT id, advertiser, headline, body, landing_domain
        FROM radar_ads WHERE source = ? ORDER BY id DESC LIMIT ?`,
@@ -76,16 +76,16 @@ function buildMessages(source: string, inserted: number, updated: number, ads: A
   ];
 }
 
-function insertInsight(
+async function insertInsight(
   source: string,
   ads: number,
   model: string,
   simulated: boolean,
   text: string,
   adIds: number[] = [],
-): SyncInsight {
-  const db = radarDb();
-  const info = db
+): Promise<SyncInsight> {
+  const db = await radarDb();
+  const info = await db
     .prepare(
       "INSERT INTO radar_sync_insights (source, ads, model, simulated, text, created_at) VALUES (?, ?, ?, ?, ?, ?)",
     )
@@ -96,15 +96,15 @@ function insertInsight(
   // vínculo com a leitura, para o Radar exibir o selo no card e o texto no detalhe.
   if (adIds.length > 0) {
     const link = db.prepare("INSERT OR IGNORE INTO radar_insight_ads (insight_id, ad_id) VALUES (?, ?)");
-    for (const adId of adIds) link.run(insightId, adId);
+    for (const adId of adIds) await link.run(insightId, adId);
   }
 
-  return db.prepare("SELECT * FROM radar_sync_insights WHERE id = ?").get(insightId) as SyncInsight;
+  return await db.prepare("SELECT * FROM radar_sync_insights WHERE id = ?").get(insightId) as SyncInsight;
 }
 
 /** Última leitura de IA ligada a um criativo (usada no selo e no detalhe do anúncio). */
-export function insightForAd(adId: number): SyncInsight | null {
-  const row = radarDb()
+export async function insightForAd(adId: number): Promise<SyncInsight | null> {
+  const row = await (await radarDb())
     .prepare(
       `SELECT i.* FROM radar_sync_insights i
        INNER JOIN radar_insight_ads ia ON ia.insight_id = i.id
@@ -128,14 +128,14 @@ export async function recordSyncInsight(input: {
   if (!insightsEnabled()) return null;
   if (input.inserted <= 0 && input.updated <= 0) return null;
 
-  const ads = recentAds(input.source, contextSize());
+  const ads = await recentAds(input.source, contextSize());
   // Os anúncios recém-inseridos são os de maior id: só eles recebem o vínculo
   // com a leitura, para o selo aparecer apenas nos criativos novos.
   const analyzed = ads.slice(0, Math.min(Math.max(input.inserted, 0), ads.length)).map((ad) => ad.id);
   const config = getAiConfig();
 
   if (!config.configured) {
-    return insertInsight(
+    return await insertInsight(
       input.source,
       input.inserted,
       "simulador local",
@@ -149,7 +149,7 @@ export async function recordSyncInsight(input: {
   const answer = text.trim().slice(0, 900);
   if (!answer) {
     const fallback = localSummary(input.source, input.inserted, input.updated, ads);
-    return insertInsight(
+    return await insertInsight(
       input.source,
       input.inserted,
       "simulador local",
@@ -159,14 +159,14 @@ export async function recordSyncInsight(input: {
     );
   }
 
-  return insertInsight(input.source, input.inserted, config.model, false, answer, analyzed);
+  return await insertInsight(input.source, input.inserted, config.model, false, answer, analyzed);
 }
 
-export function latestInsights(limit = 6, source?: string): SyncInsight[] {
-  const db = radarDb();
+export async function latestInsights(limit = 6, source?: string): Promise<SyncInsight[]> {
+  const db = await radarDb();
   return source
-    ? (db
+    ? (await db
         .prepare("SELECT * FROM radar_sync_insights WHERE source = ? ORDER BY id DESC LIMIT ?")
         .all(source, limit) as SyncInsight[])
-    : (db.prepare("SELECT * FROM radar_sync_insights ORDER BY id DESC LIMIT ?").all(limit) as SyncInsight[]);
+    : (await db.prepare("SELECT * FROM radar_sync_insights ORDER BY id DESC LIMIT ?").all(limit) as SyncInsight[]);
 }

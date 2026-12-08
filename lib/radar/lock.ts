@@ -45,9 +45,9 @@ export type SyncLease = {
 };
 
 /** Tenta tomar a trava. Só uma instância recebe `true` por janela de validade. */
-export function acquireSyncLease(owner: string, ttlMs = syncLockTtlMs()): boolean {
+export async function acquireSyncLease(owner: string, ttlMs = syncLockTtlMs()): Promise<boolean> {
   const nowMs = Date.now();
-  const result = radarDb()
+  const result = await (await radarDb())
     .prepare(
       `INSERT INTO radar_sync_lock (name, owner, acquired_at, expires_at_ms)
        VALUES (?, ?, ?, ?)
@@ -66,24 +66,24 @@ export function acquireSyncLease(owner: string, ttlMs = syncLockTtlMs()): boolea
  * Estende a validade enquanto a sincronização corre.
  * Devolve `false` se a trava já foi tomada por outra instância (lease vencido).
  */
-export function renewSyncLease(owner: string, ttlMs = syncLockTtlMs()): boolean {
-  const result = radarDb()
+export async function renewSyncLease(owner: string, ttlMs = syncLockTtlMs()): Promise<boolean> {
+  const result = await (await radarDb())
     .prepare("UPDATE radar_sync_lock SET expires_at_ms = ? WHERE name = ? AND owner = ?")
     .run(Date.now() + ttlMs, SYNC_LOCK_NAME, owner);
   return result.changes === 1;
 }
 
 /** Libera a trava — só se ainda for dona dela. */
-export function releaseSyncLease(owner: string): void {
-  radarDb()
+export async function releaseSyncLease(owner: string): Promise<void> {
+  await (await radarDb())
     .prepare("DELETE FROM radar_sync_lock WHERE name = ? AND owner = ?")
     .run(SYNC_LOCK_NAME, owner);
 }
 
 /** Estado atual da trava, para diagnóstico no painel. */
-export function syncLease(): SyncLease {
+export async function syncLease(): Promise<SyncLease> {
   const ttlMs = syncLockTtlMs();
-  const row = radarDb()
+  const row = await (await radarDb())
     .prepare("SELECT owner, acquired_at, expires_at_ms FROM radar_sync_lock WHERE name = ?")
     .get(SYNC_LOCK_NAME) as { owner: string; acquired_at: string; expires_at_ms: number } | undefined;
 
@@ -97,7 +97,7 @@ export function syncLease(): SyncLease {
 }
 
 /** A trava está ativa (alguém sincronizando) neste instante? */
-export function syncLeaseHeldByOther(owner: string): boolean {
-  const current = syncLease();
+export async function syncLeaseHeldByOther(owner: string): Promise<boolean> {
+  const current = await syncLease();
   return current.owner !== null && current.owner !== owner && (current.expiresAtMs ?? 0) > Date.now();
 }

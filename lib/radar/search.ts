@@ -181,17 +181,17 @@ function orderBy(ordem: string | undefined): string {
   }
 }
 
-export function searchAds(filters: RadarFilters): SearchResult {
+export async function searchAds(filters: RadarFilters): Promise<SearchResult> {
   const started = performance.now();
-  const db = radarDb();
+  const db = await radarDb();
   const { join, where, params } = buildWhere(filters);
   const page = Math.max(1, Number(filters.pagina) || 1);
 
   const total = (
-    db.prepare(`SELECT COUNT(*) AS n FROM radar_ads a ${join} ${where}`).get(...params) as { n: number }
+    await db.prepare(`SELECT COUNT(*) AS n FROM radar_ads a ${join} ${where}`).get(...params) as { n: number }
   ).n;
 
-  const rows = db
+  const rows = await db
     .prepare(
       `SELECT a.*, EXISTS (SELECT 1 FROM radar_insight_ads ia WHERE ia.ad_id = a.id) AS has_insight
        FROM radar_ads a ${join} ${where} ORDER BY ${orderBy(filters.ordem)} LIMIT ? OFFSET ?`,
@@ -209,9 +209,9 @@ export function searchAds(filters: RadarFilters): SearchResult {
   };
 }
 
-export function getAd(id: number): AdRow | null {
-  const db = radarDb();
-  const row = db.prepare("SELECT * FROM radar_ads WHERE id = ?").get(id) as AdRow | undefined;
+export async function getAd(id: number): Promise<AdRow | null> {
+  const db = await radarDb();
+  const row = await db.prepare("SELECT * FROM radar_ads WHERE id = ?").get(id) as AdRow | undefined;
   return row ?? null;
 }
 
@@ -225,9 +225,9 @@ export type Variant = {
   landing_domain: string | null;
 };
 
-export function getVariants(ad: AdRow): Variant[] {
-  const db = radarDb();
-  return db
+export async function getVariants(ad: AdRow): Promise<Variant[]> {
+  const db = await radarDb();
+  return await db
     .prepare(
       "SELECT id, advertiser, active, start_date, likes, winning_score, landing_domain FROM radar_ads WHERE fingerprint = ? AND id <> ? ORDER BY winning_score DESC LIMIT 8",
     )
@@ -246,9 +246,9 @@ export type BrandStats = {
   networks: string[];
 };
 
-export function brandStats(name: string): BrandStats {
-  const db = radarDb();
-  const row = db
+export async function brandStats(name: string): Promise<BrandStats> {
+  const db = await radarDb();
+  const row = await db
     .prepare(
       `SELECT COUNT(*) AS ads, SUM(active) AS active, AVG(winning_score) AS avgScore, MAX(winning_score) AS bestScore,
               SUM(likes) AS likes, MIN(start_date) AS firstSeen
@@ -257,13 +257,13 @@ export function brandStats(name: string): BrandStats {
     .get(name) as { ads: number; active: number | null; avgScore: number | null; bestScore: number | null; likes: number | null; firstSeen: string | null };
 
   const domains = (
-    db
+    await db
       .prepare("SELECT DISTINCT landing_domain FROM radar_ads WHERE advertiser = ? AND landing_domain IS NOT NULL")
       .all(name) as { landing_domain: string }[]
   ).map((row) => row.landing_domain);
 
   const networks = (
-    db.prepare("SELECT DISTINCT network FROM radar_ads WHERE advertiser = ?").all(name) as { network: string }[]
+    await db.prepare("SELECT DISTINCT network FROM radar_ads WHERE advertiser = ?").all(name) as { network: string }[]
   ).map((row) => row.network);
 
   return {
@@ -289,16 +289,16 @@ export type Facets = {
   redesAfiliado: { value: string; count: number }[];
 };
 
-export function facets(): Facets {
-  const db = radarDb();
-  const group = (column: string, limit = 12) =>
-    db
+export async function facets(): Promise<Facets> {
+  const db = await radarDb();
+  const group = async (column: string, limit = 12) =>
+    await db
       .prepare(
         `SELECT ${column} AS value, COUNT(*) AS count FROM radar_ads WHERE ${column} IS NOT NULL AND ${column} <> '' GROUP BY ${column} ORDER BY count DESC LIMIT ${limit}`,
       )
       .all() as { value: string; count: number }[];
 
-  const techRows = db.prepare("SELECT tech_stack FROM radar_ads WHERE tech_stack IS NOT NULL").all() as { tech_stack: string }[];
+  const techRows = await db.prepare("SELECT tech_stack FROM radar_ads WHERE tech_stack IS NOT NULL").all() as { tech_stack: string }[];
   const techCount = new Map<string, number>();
   for (const row of techRows) {
     for (const tech of row.tech_stack.split(",")) {
@@ -313,13 +313,13 @@ export function facets(): Facets {
     .slice(0, 14);
 
   return {
-    ctas: group("cta", 10),
-    dominios: group("landing_domain", 10),
-    redes: group("network", 4),
-    fontes: group("source", 8),
-    paises: group("country", 10),
+    ctas: await group("cta", 10),
+    dominios: await group("landing_domain", 10),
+    redes: await group("network", 4),
+    fontes: await group("source", 8),
+    paises: await group("country", 10),
     techs,
-    redesAfiliado: group("affiliate_network", 8),
+    redesAfiliado: await group("affiliate_network", 8),
   };
 }
 
@@ -339,9 +339,9 @@ export type RadarOverview = {
   topCtas: { cta: string; count: number }[];
 };
 
-export function radarOverview(): RadarOverview {
-  const db = radarDb();
-  const base = db
+export async function radarOverview(): Promise<RadarOverview> {
+  const db = await radarDb();
+  const base = await db
     .prepare(
       `SELECT COUNT(*) AS ads, COUNT(DISTINCT advertiser) AS advertisers, SUM(active) AS active,
               SUM(CASE WHEN winning_score >= 72 THEN 1 ELSE 0 END) AS winners,
@@ -357,7 +357,7 @@ export function radarOverview(): RadarOverview {
     lastSeen: string | null;
   };
 
-  const freshness = db
+  const freshness = await db
     .prepare(
       `SELECT SUM(CASE WHEN last_seen >= datetime('now', '-2 days') THEN 1 ELSE 0 END) AS fresh,
               SUM(CASE WHEN last_seen < datetime('now', '-2 days') THEN 1 ELSE 0 END) AS stale
@@ -366,15 +366,15 @@ export function radarOverview(): RadarOverview {
     .get() as { fresh: number | null; stale: number | null };
 
   const liveSources = (
-    db.prepare("SELECT COUNT(*) AS n FROM radar_ads WHERE source <> 'sandbox'").get() as { n: number }
+    await db.prepare("SELECT COUNT(*) AS n FROM radar_ads WHERE source <> 'sandbox'").get() as { n: number }
   ).n;
-  const newestWinner = db
+  const newestWinner = await db
     .prepare(
       "SELECT id, advertiser, headline, winning_score AS score, start_date FROM radar_ads WHERE winning_score >= 72 ORDER BY start_date DESC LIMIT 1",
     )
     .get() as RadarOverview["newestWinner"] | undefined;
 
-  const topDomains = db
+  const topDomains = await db
     .prepare(
       `SELECT landing_domain AS domain, COUNT(*) AS ads, SUM(active) AS active
        FROM radar_ads WHERE landing_domain IS NOT NULL
@@ -382,7 +382,7 @@ export function radarOverview(): RadarOverview {
     )
     .all() as { domain: string; ads: number; active: number }[];
 
-  const topCtas = db
+  const topCtas = await db
     .prepare("SELECT cta, COUNT(*) AS count FROM radar_ads WHERE cta IS NOT NULL GROUP BY cta ORDER BY count DESC LIMIT 6")
     .all() as { cta: string; count: number }[];
 
@@ -394,7 +394,7 @@ export function radarOverview(): RadarOverview {
     avgScore: Math.round(base.avgScore ?? 0),
     lastSeen: base.lastSeen,
     liveSources,
-    synthetic: (db.prepare("SELECT COUNT(*) AS n FROM radar_ads WHERE source = 'sandbox'").get() as { n: number }).n,
+    synthetic: (await db.prepare("SELECT COUNT(*) AS n FROM radar_ads WHERE source = 'sandbox'").get() as { n: number }).n,
     fresh: freshness.fresh ?? 0,
     stale: freshness.stale ?? 0,
     newestWinner: newestWinner ?? null,
@@ -405,12 +405,12 @@ export function radarOverview(): RadarOverview {
 
 export type TrendRow = { label: string; ads: number; active: number; avgScore: number; likes: number };
 
-function trendQuery(sql: string): TrendRow[] {
-  return radarDb().prepare(sql).all() as TrendRow[];
+async function trendQuery(sql: string): Promise<TrendRow[]> {
+  return await (await radarDb()).prepare(sql).all() as TrendRow[];
 }
 
-export function trends() {
-  const firstWords = trendQuery(`
+export async function trends() {
+  const firstWords = await trendQuery(`
     SELECT lower(substr(replace(headline, '|', ''), 1, 46)) AS label,
            COUNT(*) AS ads, SUM(active) AS active, AVG(winning_score) AS avgScore, SUM(likes) AS likes
     FROM radar_ads
@@ -419,24 +419,24 @@ export function trends() {
     ORDER BY avgScore DESC LIMIT 8
   `);
 
-  const domains = trendQuery(`
+  const domains = await trendQuery(`
     SELECT landing_domain AS label, COUNT(*) AS ads, SUM(active) AS active, AVG(winning_score) AS avgScore, SUM(likes) AS likes
     FROM radar_ads WHERE landing_domain IS NOT NULL
     GROUP BY landing_domain ORDER BY COUNT(*) DESC LIMIT 8
   `);
 
-  const ctas = trendQuery(`
+  const ctas = await trendQuery(`
     SELECT cta AS label, COUNT(*) AS ads, SUM(active) AS active, AVG(winning_score) AS avgScore, SUM(likes) AS likes
     FROM radar_ads WHERE cta IS NOT NULL
     GROUP BY cta ORDER BY COUNT(*) DESC LIMIT 8
   `);
 
-  const formats = trendQuery(`
+  const formats = await trendQuery(`
     SELECT media_type AS label, COUNT(*) AS ads, SUM(active) AS active, AVG(winning_score) AS avgScore, SUM(likes) AS likes
     FROM radar_ads GROUP BY media_type ORDER BY COUNT(*) DESC
   `);
 
-  const advertisers = trendQuery(`
+  const advertisers = await trendQuery(`
     SELECT advertiser AS label, COUNT(*) AS ads, SUM(active) AS active, AVG(winning_score) AS avgScore, SUM(likes) AS likes
     FROM radar_ads GROUP BY advertiser ORDER BY AVG(winning_score) DESC LIMIT 8
   `);

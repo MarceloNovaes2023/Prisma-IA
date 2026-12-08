@@ -7,7 +7,7 @@ import { trends } from "@/lib/radar/search";
 export const dynamic = "force-dynamic";
 
 export default async function TendenciasPage() {
-  const { firstWords, domains, ctas, formats, advertisers } = trends();
+  const { firstWords, domains, ctas, formats, advertisers } = await trends();
 
   const busiest = [...domains].sort((a, b) => b.ads - a.ads)[0];
   const bestFormat = [...formats].sort((a, b) => b.avgScore - a.avgScore)[0];

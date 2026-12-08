@@ -60,7 +60,7 @@ export type CreateChargeResult = {
 };
 
 export async function createCharge(input: CreateChargeInput): Promise<CreateChargeResult> {
-  const db = getDb();
+  const db = await getDb();
   const provider = getPaymentProvider();
   const code = generateCode();
   const createdAt = nowStamp();
@@ -124,7 +124,7 @@ export async function createCharge(input: CreateChargeInput): Promise<CreateChar
     });
   }
 
-  const info = db
+  const info = await db
     .prepare(
       `INSERT INTO payments (code, lead_id, order_id, provider, method, amount, status, external_id, pix_code, checkout_url, description, created_at)
        VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)`,
@@ -143,22 +143,22 @@ export async function createCharge(input: CreateChargeInput): Promise<CreateChar
       createdAt,
     );
 
-  const payment = getPayment(Number(info.lastInsertRowid))!;
+  const payment = (await getPayment(Number(info.lastInsertRowid)))!;
   return { payment, provider: providerName === "mercadopago" ? "mercadopago" : "sandbox", warning };
 }
 
-export function getPayment(id: number): Payment | undefined {
-  const row = getDb().prepare("SELECT * FROM payments WHERE id = ?").get(id) as Payment | undefined;
+export async function getPayment(id: number): Promise<Payment | undefined> {
+  const row = await (await getDb()).prepare("SELECT * FROM payments WHERE id = ?").get(id) as Payment | undefined;
   return row ? { ...row } : undefined;
 }
 
-export function getPaymentByCode(code: string): Payment | undefined {
-  const row = getDb().prepare("SELECT * FROM payments WHERE code = ?").get(code) as Payment | undefined;
+export async function getPaymentByCode(code: string): Promise<Payment | undefined> {
+  const row = await (await getDb()).prepare("SELECT * FROM payments WHERE code = ?").get(code) as Payment | undefined;
   return row ? { ...row } : undefined;
 }
 
-export function listPayments(): (Payment & { lead_name: string; vertical: string })[] {
-  const rows = getDb()
+export async function listPayments(): Promise<(Payment & { lead_name: string; vertical: string })[]> {
+  const rows = await (await getDb())
     .prepare(
       `SELECT p.*, l.name AS lead_name, l.vertical AS vertical
        FROM payments p JOIN leads l ON l.id = p.lead_id
@@ -170,15 +170,15 @@ export function listPayments(): (Payment & { lead_name: string; vertical: string
 
 /** Confirma o pagamento, cria/libera o pedido e avisa o cliente. */
 export async function confirmPayment(code: string, source = "sandbox"): Promise<{ ok: boolean; message: string }> {
-  const payment = getPaymentByCode(code);
+  const payment = await getPaymentByCode(code);
   if (!payment) return { ok: false, message: "Cobrança não encontrada" };
   if (payment.status === "paid") return { ok: false, message: "Cobrança já estava paga" };
 
-  const db = getDb();
+  const db = await getDb();
   const paidAt = nowStamp();
-  db.prepare("UPDATE payments SET status = 'paid', paid_at = ? WHERE id = ?").run(paidAt, payment.id);
+  await db.prepare("UPDATE payments SET status = 'paid', paid_at = ? WHERE id = ?").run(paidAt, payment.id);
 
-  const lead = db.prepare("SELECT * FROM leads WHERE id = ?").get(payment.lead_id) as
+  const lead = await db.prepare("SELECT * FROM leads WHERE id = ?").get(payment.lead_id) as
     | { id: number; name: string; phone: string; vertical: string; value: number }
     | undefined;
   if (!lead) return { ok: false, message: "Lead não encontrado" };
@@ -195,7 +195,7 @@ export async function confirmPayment(code: string, source = "sandbox"): Promise<
   let orderId = payment.order_id;
   if (!orderId) {
     const stamp = Date.now().toString(36).toUpperCase().slice(-4);
-    const info = db
+    const info = await db
       .prepare(
         `INSERT INTO orders (lead_id, code, description, total, status, cashback, cashback_status, created_at)
          VALUES (?, ?, ?, ?, 'producao', ?, 'none', ?)`,
@@ -209,9 +209,9 @@ export async function confirmPayment(code: string, source = "sandbox"): Promise<
         paidAt,
       );
     orderId = Number(info.lastInsertRowid);
-    db.prepare("UPDATE payments SET order_id = ? WHERE id = ?").run(orderId, payment.id);
+    await db.prepare("UPDATE payments SET order_id = ? WHERE id = ?").run(orderId, payment.id);
   } else {
-    db.prepare("UPDATE orders SET status = 'producao', cashback = ?, cashback_status = 'none' WHERE id = ?").run(
+    await db.prepare("UPDATE orders SET status = 'producao', cashback = ?, cashback_status = 'none' WHERE id = ?").run(
       cashback,
       orderId,
     );
@@ -220,13 +220,13 @@ export async function confirmPayment(code: string, source = "sandbox"): Promise<
   // a venda sai do "aguardando pagamento" e avança para a etapa de pedido pago, quando o nicho tem essa etapa
   const paidStage = vertical?.stages.find((stage) => stage.key === "pago" || stage.key === "pedido");
   if (paidStage) {
-    db.prepare("UPDATE leads SET stage = ? WHERE id = ? AND stage NOT IN ('fechado','perdido','entregue','vendido','ativo','onboarding','recompra','retorno')").run(
+    await db.prepare("UPDATE leads SET stage = ? WHERE id = ? AND stage NOT IN ('fechado','perdido','entregue','vendido','ativo','onboarding','recompra','retorno')").run(
       paidStage.key,
       lead.id,
     );
   }
 
-  db.prepare("INSERT INTO events (lead_id, type, detail, created_at) VALUES (?, 'payment.paid', ?, ?)").run(
+  await db.prepare("INSERT INTO events (lead_id, type, detail, created_at) VALUES (?, 'payment.paid', ?, ?)").run(
     lead.id,
     `Pagamento ${payment.code} confirmado (${source}) · ${formatBrl(payment.amount)}`,
     paidAt,
@@ -239,10 +239,10 @@ export async function confirmPayment(code: string, source = "sandbox"): Promise<
     `\nJá iniciamos a separação e te aviso quando sair para entrega.`;
 
   const sent = await sendWhatsAppText(lead.phone, confirmation);
-  db.prepare(
+  await db.prepare(
     "INSERT INTO messages (lead_id, direction, body, status, template_key, provider_id, author, created_at) VALUES (?, 'out', ?, ?, 'pagamento', ?, 'system', ?)",
   ).run(lead.id, confirmation, sent.ok ? "delivered" : "failed", sent.providerId ?? null, paidAt);
-  db.prepare("UPDATE leads SET last_outbound_at = ? WHERE id = ?").run(paidAt, lead.id);
+  await db.prepare("UPDATE leads SET last_outbound_at = ? WHERE id = ?").run(paidAt, lead.id);
 
   return { ok: true, message: "Pagamento confirmado e pedido liberado" };
 }

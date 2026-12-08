@@ -36,7 +36,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "name, phone e vertical são obrigatórios" }, { status: 400 });
   }
 
-  const result = createLeadFromBoard({
+  const result = await createLeadFromBoard({
     adId,
     collectionId,
     name,

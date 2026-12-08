@@ -78,7 +78,7 @@ export async function listCollections(): Promise<Collection[]> {
 export async function createCollection(name: string, color = "#a3f04b") {
   const db = await radarDb();
   const result = await db.prepare("INSERT INTO radar_collections (name, color, created_at) VALUES (?, ?, ?)").run(name.trim(), color, nowStamp());
-  return Number(result.lastInsertRowId);
+  return Number(result.lastInsertRowid);
 }
 
 export async function addToCollection(collectionId: number, adId: number) {
@@ -166,7 +166,7 @@ export function sourceStatuses(): SourceStatus[] {
       coverage: "Comercial: UE + Reino Unido · Político: global (inclui Brasil)",
       detail: "API oficial graph.facebook.com/v26.0/ads_archive. Exige verificação de identidade no Meta for Developers.",
       configured: Boolean(metaToken),
-      last: undefined,
+      last: null,
     },
     {
       source: "tiktok",
@@ -175,7 +175,7 @@ export function sourceStatuses(): SourceStatus[] {
       coverage: "Comercial: União Europeia (últimos 12 meses)",
       detail: "Endpoint open.tiktokapis.com/v2/research/adlib/ad/query/, 10 resultados por página. Requer aprovação como cliente de pesquisa. Cobertura exclusiva da UE.",
       configured: Boolean(tiktokKey && tiktokSecret),
-      last: undefined,
+      last: null,
     },
     {
       source: "bing",
@@ -184,7 +184,7 @@ export function sourceStatuses(): SourceStatus[] {
       coverage: "Comercial: Espaço Econômico Europeu (1 a 3 dias de atraso)",
       detail: "API oficial adlibrary.api.bingads.microsoft.com/api/v1/Ads, aberta a terceiros sem token. Entra sozinha no ciclo automático; desligue com RADAR_BING_ENABLED=off.",
       configured: true,
-      last: undefined,
+      last: null,
     },
     {
       source: "import",
@@ -193,7 +193,7 @@ export function sourceStatuses(): SourceStatus[] {
       coverage: "Qualquer país — o que você licenciar ou coletar",
       detail: "Cole JSON no padrão do Radar (ou envie um array de anúncios pelo endpoint de importação). É o caminho para base brasileira sem depender de API que não existe.",
       configured: true,
-      last: undefined,
+      last: null,
     },
     {
       source: "sandbox",
@@ -202,7 +202,7 @@ export function sourceStatuses(): SourceStatus[] {
       coverage: "Dados sintéticos, 30 marcas, 11 nichos",
       detail: "Anúncios gerados localmente para você operar o produto inteiro sem chave. Marcados com a origem sandbox — nunca se misturam com dado real na interface.",
       configured: true,
-      last: undefined,
+      last: null,
     },
   ];
 }

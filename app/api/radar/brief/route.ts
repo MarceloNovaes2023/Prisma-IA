@@ -34,11 +34,11 @@ export async function POST(request: NextRequest) {
   if (!text.trim()) {
     return NextResponse.json({ error: "text é obrigatório" }, { status: 400 });
   }
-  if (collectionId && !listCollections().some((board) => board.id === collectionId)) {
+  if (collectionId && !(await listCollections()).some((board) => board.id === collectionId)) {
     return NextResponse.json({ error: "coleção não encontrada" }, { status: 400 });
   }
 
-  const briefId = saveBrief({
+  const briefId = await saveBrief({
     adId,
     collectionId,
     text,

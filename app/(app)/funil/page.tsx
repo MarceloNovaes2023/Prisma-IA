@@ -16,7 +16,7 @@ export default async function FunilPage({
   const params = await searchParams;
   const slug = params.vertical && verticalBySlug(params.vertical) ? params.vertical : "imobiliaria";
   const vertical = verticalBySlug(slug)!;
-  const leads = listLeads({ vertical: slug, limit: 500 });
+  const leads = await listLeads({ vertical: slug, limit: 500 });
   const openStages = vertical.stages.filter((stage) => stage.kind !== "won" && stage.kind !== "lost");
   const pipeline = leads
     .filter((lead) => openStages.some((stage) => stage.key === lead.stage))

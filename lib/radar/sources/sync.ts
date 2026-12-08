@@ -28,9 +28,9 @@ export type SyncOptions = {
 };
 
 /** Cria dois anúncios novos a partir dos melhores criativos — só para a base de demonstração respirar. */
-function sandboxRefresh(): { ads: IncomingAd[]; message: string } {
-  const db = radarDb();
-  const top = db
+async function sandboxRefresh(): Promise<{ ads: IncomingAd[]; message: string }>  {
+  const db = await radarDb();
+  const top = await db
     .prepare(
       `SELECT advertiser, network, country, language, landing_url, landing_domain, landing_title, tech_stack,
               cta, media_type, offer_id, affiliate_network, headline, body, gender, age_min, age_max
@@ -81,13 +81,13 @@ function sandboxRefresh(): { ads: IncomingAd[]; message: string } {
   }));
 
   // atualiza a marca de "visto agora" dos ativos
-  db.prepare("UPDATE radar_ads SET last_seen = ? WHERE active = 1").run(nowStamp());
+  await db.prepare("UPDATE radar_ads SET last_seen = ? WHERE active = 1").run(nowStamp());
 
   return { ads, message: "Atualização da base de demonstração" };
 }
 
 export async function runSync(source: string, options: SyncOptions = {}): Promise<SyncResult> {
-  const db = radarDb();
+  const db = await radarDb();
   const started = performance.now();
 
   const finish = (result: Omit<SyncResult, "durationMs">, durationMs: number) => ({
@@ -104,7 +104,7 @@ export async function runSync(source: string, options: SyncOptions = {}): Promis
       if (!metaConfigured()) {
         const durationMs = performance.now() - started;
         const message = "Configure META_AD_LIBRARY_TOKEN para puxar a Ad Library oficial.";
-        recordSync(db, "meta", "skipped", { fetched: 0, inserted: 0, updated: 0, message, durationMs });
+        await recordSync(db, "meta", "skipped", { fetched: 0, inserted: 0, updated: 0, message, durationMs });
         return finish({ source, status: "skipped", fetched: 0, inserted: 0, updated: 0, message }, durationMs);
       }
       incoming = await fetchMetaAds({
@@ -118,7 +118,7 @@ export async function runSync(source: string, options: SyncOptions = {}): Promis
       if (!tiktokConfigured()) {
         const durationMs = performance.now() - started;
         const message = "Configure TIKTOK_CLIENT_KEY e TIKTOK_CLIENT_SECRET (aprovação de pesquisa) para puxar o TikTok.";
-        recordSync(db, "tiktok", "skipped", { fetched: 0, inserted: 0, updated: 0, message, durationMs });
+        await recordSync(db, "tiktok", "skipped", { fetched: 0, inserted: 0, updated: 0, message, durationMs });
         return finish({ source, status: "skipped", fetched: 0, inserted: 0, updated: 0, message }, durationMs);
       }
       const countries = options.countries
@@ -131,7 +131,7 @@ export async function runSync(source: string, options: SyncOptions = {}): Promis
       if (!bingConfigured()) {
         const durationMs = performance.now() - started;
         const message = "Fonte Microsoft desligada em RADAR_BING_ENABLED.";
-        recordSync(db, "bing", "skipped", { fetched: 0, inserted: 0, updated: 0, message, durationMs });
+        await recordSync(db, "bing", "skipped", { fetched: 0, inserted: 0, updated: 0, message, durationMs });
         return finish({ source, status: "skipped", fetched: 0, inserted: 0, updated: 0, message }, durationMs);
       }
       incoming = await fetchBingAds({ pages: options.pages });
@@ -156,7 +156,7 @@ export async function runSync(source: string, options: SyncOptions = {}): Promis
         note = errors.length ? `Importação com ${errors.length} registro(s) ignorado(s)` : "Importação concluída";
       }
     } else if (source === "sandbox") {
-      const refreshed = sandboxRefresh();
+      const refreshed = await sandboxRefresh();
       incoming = refreshed.ads;
       fetched = incoming.length;
       note = refreshed.message;
@@ -164,31 +164,31 @@ export async function runSync(source: string, options: SyncOptions = {}): Promis
       throw new Error(`Fonte desconhecida: ${source}`);
     }
 
-    const { inserted, updated } = upsertAds(db, incoming, source);
+    const { inserted, updated } = await upsertAds(db, incoming, source);
 
     // anúncio cuja janela de entrega terminou não pode continuar contando como ativo
     const closed =
       source === "meta"
-        ? db
+        ? (await db
             .prepare("UPDATE radar_ads SET active = 0 WHERE source = 'meta' AND active = 1 AND stop_date IS NOT NULL AND stop_date < ?")
-            .run(dateOnly(0)).changes
+            .run(dateOnly(0))).changes
         : 0;
     if (source === "sandbox" && inserted > 0) {
-      const newest = db.prepare("SELECT id, advertiser FROM radar_ads ORDER BY id DESC LIMIT 1").get() as {
+      const newest = await db.prepare("SELECT id, advertiser FROM radar_ads ORDER BY id DESC LIMIT 1").get() as {
         id: number;
         advertiser: string;
       };
-      insertAlert("new_ad", newest.id, null, `${newest.advertiser} entrou com criativo novo na base de demonstração.`);
+      await insertAlert("new_ad", newest.id, null, `${newest.advertiser} entrou com criativo novo na base de demonstração.`);
     }
 
     const durationMs = performance.now() - started;
     const message = `${note} · ${fetched} recebidos, ${inserted} novos, ${updated} atualizados${closed > 0 ? `, ${closed} encerrados` : ""}`;
-    recordSync(db, source, "ok", { fetched, inserted, updated, message, durationMs });
+    await recordSync(db, source, "ok", { fetched, inserted, updated, message, durationMs });
     return finish({ source, status: "ok", fetched, inserted, updated, message }, durationMs);
   } catch (error) {
     const durationMs = performance.now() - started;
     const message = error instanceof Error ? error.message : "Falha desconhecida na sincronização";
-    recordSync(db, source, "error", { fetched: 0, inserted: 0, updated: 0, message, durationMs });
+    await recordSync(db, source, "error", { fetched: 0, inserted: 0, updated: 0, message, durationMs });
     return finish({ source, status: "error", fetched: 0, inserted: 0, updated: 0, message }, durationMs);
   }
 }

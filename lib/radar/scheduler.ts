@@ -27,14 +27,14 @@ const SYNC_OWNER = syncOwnerId();
  */
 export async function runScheduledSync(): Promise<SyncResult[]> {
   if (isSyncing()) return [];
-  if (!acquireSyncLease(SYNC_OWNER)) return [];
+  if (!await acquireSyncLease(SYNC_OWNER)) return [];
   setSyncing(true);
 
-  const current = schedulerState();
+  const current = await schedulerState();
   current.running = true;
 
   try {
-    const sources = scheduledSources();
+    const sources = await scheduledSources();
     if (sources.length === 0) {
       current.lastRun = nowStamp();
       current.lastSummary = "Nenhuma fonte real configurada — nada para sincronizar.";
@@ -45,7 +45,7 @@ export async function runScheduledSync(): Promise<SyncResult[]> {
     let alerted = 0;
     for (const source of sources) {
       // renova antes de cada fonte; se outra instância tomou o lease, para aqui
-      if (!renewSyncLease(SYNC_OWNER)) break;
+      if (!await renewSyncLease(SYNC_OWNER)) break;
       // sincroniza e já dispara os avisos de queda/recuperação dos canais configurados
       const { result, dispatched } = await runSyncNotifying(source);
       alerted += dispatched.reduce((acc, delivery) => acc + delivery.sent, 0);
@@ -72,7 +72,7 @@ export async function runScheduledSync(): Promise<SyncResult[]> {
   } finally {
     current.running = false;
     setSyncing(false);
-    releaseSyncLease(SYNC_OWNER);
+    await releaseSyncLease(SYNC_OWNER);
   }
 }
 
@@ -80,22 +80,22 @@ export async function runScheduledSync(): Promise<SyncResult[]> {
  * Liga o relógio do agendador. Idempotente: chamadas repetidas (HMR, múltiplos imports)
  * reaproveitam o timer existente.
  */
-export function startRadarScheduler(): { started: boolean; reason: string } {
-  const config = schedulerConfig();
+export async function startRadarScheduler(): Promise<{ started: boolean; reason: string }>  {
+  const config = await schedulerConfig();
   if (!config.enabled) return { started: false, reason: "RADAR_SYNC_ENABLED=false" };
-  if (schedulerSnapshot().started) return { started: false, reason: "já iniciado" };
+  if ((await schedulerSnapshot()).started) return { started: false, reason: "já iniciado" };
 
-  const current = schedulerState();
+  const current = await schedulerState();
   current.startedAt = nowStamp();
 
-  const timer = setInterval(() => {
-    void runScheduledSync();
+  const timer = setInterval(async () => {
+    await runScheduledSync();
   }, config.intervalMs);
   timer.unref?.();
 
   // primeira passada curta depois do boot, sem atrasar a subida do servidor
-  const boot = setTimeout(() => {
-    void runScheduledSync();
+  const boot = setTimeout(async () => {
+    await runScheduledSync();
   }, 20_000);
   boot.unref?.();
 

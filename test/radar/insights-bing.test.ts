@@ -18,9 +18,9 @@ const BING_AD = {
   AssetJson: JSON.stringify([{ AssetType: "Video", AssetUrl: "https://cdn.example/video.mp4" }]),
 };
 
-beforeEach(() => {
-  seedRadarFixtures();
-  radarDb().exec("DELETE FROM radar_sync_insights; DELETE FROM radar_alerts; DELETE FROM radar_alert_sends; DELETE FROM radar_syncs;");
+beforeEach(async () => {
+  await seedRadarFixtures();
+  await (await radarDb()).exec("DELETE FROM radar_sync_insights; DELETE FROM radar_alerts; DELETE FROM radar_alert_sends; DELETE FROM radar_syncs;");
   delete process.env.RADAR_INSIGHTS;
   delete process.env.RADAR_INSIGHTS_ADS;
   delete process.env.RADAR_BING_ENABLED;
@@ -33,7 +33,7 @@ beforeEach(() => {
   vi.unstubAllGlobals();
 });
 
-afterAll(() => {
+afterAll(async () => {
   cleanupTestDatabase(dbFile);
   vi.unstubAllGlobals();
 });
@@ -107,19 +107,19 @@ describe("leitura por IA da sincronização", () => {
     expect(insight).toMatchObject({ source: "bing", ads: 3, model: "simulador local", simulated: 1 });
     expect(insight!.text).toContain("Microsoft Ad Library: 3 anúncio(s) novo(s)");
     expect(insight!.text).toContain("configure AI_API_KEY");
-    expect(latestInsights()).toHaveLength(1);
+    expect(await latestInsights()).toHaveLength(1);
   });
 
   it("não gera leitura quando nada entrou", async () => {
     expect(await recordSyncInsight({ source: "bing", inserted: 0, updated: 0 })).toBeNull();
-    expect(latestInsights()).toHaveLength(0);
+    expect(await latestInsights()).toHaveLength(0);
   });
 
   it("RADAR_INSIGHTS=off desliga a leitura", async () => {
     process.env.RADAR_INSIGHTS = "off";
     expect(insightsEnabled()).toBe(false);
     expect(await recordSyncInsight({ source: "bing", inserted: 5, updated: 1 })).toBeNull();
-    expect(latestInsights()).toHaveLength(0);
+    expect(await latestInsights()).toHaveLength(0);
   });
 
   it("a sincronização que traz anúncio novo já deixa a leitura gravada", async () => {
@@ -127,7 +127,7 @@ describe("leitura por IA da sincronização", () => {
     expect(result.status).toBe("ok");
     expect(result.inserted).toBeGreaterThan(0);
 
-    const [insight] = latestInsights(1, "sandbox");
+    const [insight] = await latestInsights(1, "sandbox");
     expect(insight).toMatchObject({ source: "sandbox", simulated: 1 });
     expect(insight.text).toContain("Base de demonstração");
   });

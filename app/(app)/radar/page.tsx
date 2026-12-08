@@ -45,10 +45,10 @@ export default async function RadarPage({
     colecao: first(params.colecao),
   };
 
-  const result = searchAds(filters);
-  const overview = radarOverview();
-  const facetData = facets();
-  const saved = listSaved();
+  const result = await searchAds(filters);
+  const overview = await radarOverview();
+  const facetData = await facets();
+  const saved = await listSaved();
   const demo = overview.liveSources === 0;
   const mixed = overview.synthetic > 0 && overview.liveSources > 0;
 

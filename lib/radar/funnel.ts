@@ -21,14 +21,14 @@ const BRIEF_COLUMNS = `b.id, b.ad_id, b.collection_id, b.title, b.text, b.model,
        a.advertiser, a.headline`;
 
 /** Guarda o briefing como artefato da campanha, ligado ao anúncio e (opcionalmente) à prancha. */
-export function saveBrief(input: {
+export async function saveBrief(input: {
   adId: number;
   collectionId?: number | null;
   text: string;
   model: string;
   simulated: boolean;
-}): number | null {
-  const ad = getAd(input.adId);
+}): Promise<number | null> {
+  const ad = await getAd(input.adId);
   const text = input.text.trim();
   if (!ad || !text) return null;
 
@@ -36,7 +36,7 @@ export function saveBrief(input: {
     ? `Briefing · ${ad.advertiser} — ${ad.headline.slice(0, 70)}`
     : `Briefing · ${ad.advertiser}`;
 
-  const result = radarDb()
+  const result = await (await radarDb())
     .prepare(
       `INSERT INTO radar_briefs (ad_id, collection_id, title, text, model, simulated, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -46,8 +46,8 @@ export function saveBrief(input: {
   return Number(result.lastInsertRowid);
 }
 
-export function listBriefs(adId: number, limit = 6): SavedBrief[] {
-  return radarDb()
+export async function listBriefs(adId: number, limit = 6): Promise<SavedBrief[]> {
+  return await (await radarDb())
     .prepare(
       `SELECT ${BRIEF_COLUMNS} FROM radar_briefs b
        JOIN radar_ads a ON a.id = b.ad_id
@@ -56,8 +56,8 @@ export function listBriefs(adId: number, limit = 6): SavedBrief[] {
     .all(adId, limit) as SavedBrief[];
 }
 
-export function briefsForCollection(collectionId: number, limit = 5): SavedBrief[] {
-  return radarDb()
+export async function briefsForCollection(collectionId: number, limit = 5): Promise<SavedBrief[]> {
+  return await (await radarDb())
     .prepare(
       `SELECT ${BRIEF_COLUMNS} FROM radar_briefs b
        JOIN radar_ads a ON a.id = b.ad_id
@@ -70,8 +70,8 @@ export function briefsForCollection(collectionId: number, limit = 5): SavedBrief
 const WON_STAGES = "'fechado','entregue','vendido','ativo','onboarding','recompra','retorno'";
 
 /** Quantos leads nasceram de cada prancha. */
-export function leadsFromBoard(collectionId: number): number {
-  const row = radarDb()
+export async function leadsFromBoard(collectionId: number): Promise<number> {
+  const row = await (await radarDb())
     .prepare("SELECT COUNT(*) AS n FROM radar_lead_origins WHERE collection_id = ?")
     .get(collectionId) as { n: number };
   return row.n;
@@ -94,8 +94,8 @@ export type BoardRevenue = {
  * (`radar_lead_origins`) com o estágio e o valor que eles alcançaram no funil.
  * Ordenado pela prancha que mais faturou.
  */
-export function boardRevenue(): BoardRevenue[] {
-  const rows = radarDb()
+export async function boardRevenue(): Promise<BoardRevenue[]> {
+  const rows = await (await radarDb())
     .prepare(
       `SELECT c.id AS collection_id, c.name, c.color,
               (SELECT COUNT(*) FROM radar_collection_items i WHERE i.collection_id = c.id) AS items,
@@ -125,24 +125,24 @@ export type BoardLeadResult =
  * Cria o lead reaproveitando o ingest do funil (score, dedupe por telefone, cadência),
  * e registra de qual anúncio/prancha ele veio — sem duplicar a lógica de lead.
  */
-export function createLeadFromBoard(input: {
+export async function createLeadFromBoard(input: {
   adId: number;
   collectionId: number;
   name: string;
   phone: string;
   vertical: string;
   city?: string;
-}): BoardLeadResult {
-  const db = radarDb();
-  const ad = getAd(input.adId);
+}): Promise<BoardLeadResult> {
+  const db = await radarDb();
+  const ad = await getAd(input.adId);
   if (!ad) return { ok: false, error: "anúncio não encontrado" };
 
-  const board = db
+  const board = await db
     .prepare("SELECT name FROM radar_collections WHERE id = ?")
     .get(input.collectionId) as { name: string } | undefined;
   if (!board) return { ok: false, error: "coleção não encontrada" };
 
-  const member = db
+  const member = await db
     .prepare("SELECT 1 AS ok FROM radar_collection_items WHERE collection_id = ? AND ad_id = ?")
     .get(input.collectionId, input.adId);
   if (!member) return { ok: false, error: "este anúncio não está na prancha" };
@@ -150,7 +150,7 @@ export function createLeadFromBoard(input: {
   const name = input.name.trim();
   if (!name || !input.phone.trim()) return { ok: false, error: "nome e WhatsApp são obrigatórios" };
 
-  const result = ingestLead({
+  const result = await ingestLead({
     name,
     phone: input.phone,
     vertical: input.vertical,
@@ -158,11 +158,11 @@ export function createLeadFromBoard(input: {
     city: input.city?.trim() || undefined,
   });
 
-  db.prepare(
+  await db.prepare(
     "INSERT OR IGNORE INTO radar_lead_origins (lead_id, ad_id, collection_id, created_at) VALUES (?, ?, ?, ?)",
   ).run(result.id, ad.id, input.collectionId, nowStamp());
 
-  getDb()
+  await (await getDb())
     .prepare("INSERT INTO events (lead_id, type, detail, created_at) VALUES (?, 'radar.lead', ?, ?)")
     .run(
       result.id,
@@ -177,8 +177,8 @@ export function createLeadFromBoard(input: {
 
 export type LeadOrigin = { lead_id: number; ad_id: number; collection_id: number | null; created_at: string };
 
-export function leadOriginsForAd(adId: number): LeadOrigin[] {
-  return radarDb()
+export async function leadOriginsForAd(adId: number): Promise<LeadOrigin[]> {
+  return await (await radarDb())
     .prepare("SELECT lead_id, ad_id, collection_id, created_at FROM radar_lead_origins WHERE ad_id = ? ORDER BY created_at DESC")
     .all(adId) as LeadOrigin[];
 }

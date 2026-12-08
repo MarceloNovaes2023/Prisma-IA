@@ -89,10 +89,10 @@ export type SchedulerSnapshot = SchedulerConfig & {
   nextRunAt: string | null;
 };
 
-export function schedulerSnapshot(): SchedulerSnapshot {
-  const config = schedulerConfig();
-  const current = schedulerState();
-  const started = isSchedulerRunning();
+export async function schedulerSnapshot(): Promise<SchedulerSnapshot> {
+  const config = await schedulerConfig();
+  const current = await schedulerState();
+  const started = await isSchedulerRunning();
 
   let nextRunAt: string | null = null;
   if (started) {
@@ -103,7 +103,7 @@ export function schedulerSnapshot(): SchedulerSnapshot {
   return {
     ...config,
     started,
-    sources: scheduledSources(),
+    sources: await scheduledSources(),
     running: current.running,
     startedAt: current.startedAt,
     lastRun: current.lastRun,

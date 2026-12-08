@@ -40,8 +40,8 @@ export function errorRateConfig(): ErrorRateConfig {
 type Attempt = { status: string; message: string | null };
 
 /** Execuções recentes da fonte, sem contar as puladas (fonte sem credencial). */
-function recentAttempts(source: string, limit: number): Attempt[] {
-  return radarDb()
+async function recentAttempts(source: string, limit: number): Promise<Attempt[]> {
+  return await (await radarDb())
     .prepare(
       `SELECT status, message FROM radar_syncs
        WHERE source = ? AND status <> 'skipped'
@@ -70,11 +70,11 @@ export type ErrorRateEvaluation = {
  * execução) e alerta só na subida acima do limite — sem repetir a cada rodada
  * enquanto a fonte continua instável.
  */
-export function evaluateErrorRate(source: string): ErrorRateEvaluation | null {
+export async function evaluateErrorRate(source: string): Promise<ErrorRateEvaluation | null> {
   const config = errorRateConfig();
   if (config.threshold <= 0) return null;
 
-  const rows = recentAttempts(source, config.window);
+  const rows = await recentAttempts(source, config.window);
   if (rows.length < config.minRuns) return null;
 
   const current = rateOf(rows.slice(0, config.window));
@@ -96,11 +96,11 @@ export function evaluateErrorRate(source: string): ErrorRateEvaluation | null {
  * Registra o alerta de "taxa de falha acima do limite" para a fonte.
  * Devolve a avaliação que gerou o alerta, ou `null` quando não há o que avisar.
  */
-export function recordErrorRateAlert(source: string): ErrorRateEvaluation | null {
-  const evaluation = evaluateErrorRate(source);
+export async function recordErrorRateAlert(source: string): Promise<ErrorRateEvaluation | null> {
+  const evaluation = await evaluateErrorRate(source);
   if (!evaluation?.triggered) return null;
 
-  const lastError = radarDb()
+  const lastError = await (await radarDb())
     .prepare(
       `SELECT message FROM radar_syncs WHERE source = ? AND status = 'error' ORDER BY id DESC LIMIT 1`,
     )
@@ -114,6 +114,6 @@ export function recordErrorRateAlert(source: string): ErrorRateEvaluation | null
     .filter(Boolean)
     .join(" ");
 
-  insertAlert("source_error_rate", null, null, detail, source);
+  await insertAlert("source_error_rate", null, null, detail, source);
   return evaluation;
 }

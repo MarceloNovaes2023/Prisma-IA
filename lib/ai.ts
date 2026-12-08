@@ -126,8 +126,8 @@ function buildHistory(messages: { direction: string; body: string }[]): ChatMess
 }
 
 export async function draftReply(leadId: number, business = "nossa empresa"): Promise<Draft> {
-  const db = getDb();
-  const lead = db.prepare("SELECT * FROM leads WHERE id = ?").get(leadId) as
+  const db = await getDb();
+  const lead = await db.prepare("SELECT * FROM leads WHERE id = ?").get(leadId) as
     | {
         id: number;
         name: string;
@@ -145,7 +145,7 @@ export async function draftReply(leadId: number, business = "nossa empresa"): Pr
     return { text: "", model: "—", simulated: false, handoff: false, error: "Nicho desconhecido" };
   }
 
-  const history = db
+  const history = await db
     .prepare("SELECT direction, body FROM messages WHERE lead_id = ? ORDER BY created_at ASC, id ASC")
     .all(leadId) as { direction: string; body: string }[];
 
@@ -199,9 +199,9 @@ export async function draftReply(leadId: number, business = "nossa empresa"): Pr
   };
 }
 
-export function getAiSettings(): { auto: boolean; mode: string } {
-  const db = getDb();
-  const rows = db.prepare("SELECT key, value FROM settings WHERE key IN ('ai_auto','ai_mode')").all() as {
+export async function getAiSettings(): Promise<{ auto: boolean; mode: string }> {
+  const db = await getDb();
+  const rows = await db.prepare("SELECT key, value FROM settings WHERE key IN ('ai_auto','ai_mode')").all() as {
     key: string;
     value: string;
   }[];
@@ -209,29 +209,29 @@ export function getAiSettings(): { auto: boolean; mode: string } {
   return { auto: map.ai_auto === "on", mode: map.ai_mode ?? "copilot" };
 }
 
-export function setAiSetting(key: string, value: string) {
-  getDb()
+export async function setAiSetting(key: string, value: string): Promise<void> {
+  await (await getDb())
     .prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
     .run(key, value);
 }
 
 /** Chamado pelo webhook: responde sozinho quando o lead está em modo automático. */
 export async function maybeAutoReply(leadId: number): Promise<{ replied: boolean; reason?: string }> {
-  const db = getDb();
-  const settings = getAiSettings();
+  const db = await getDb();
+  const settings = await getAiSettings();
   if (!settings.auto) return { replied: false, reason: "automação desligada" };
 
-  const lead = db.prepare("SELECT ai_mode FROM leads WHERE id = ?").get(leadId) as { ai_mode: string } | undefined;
+  const lead = await db.prepare("SELECT ai_mode FROM leads WHERE id = ?").get(leadId) as { ai_mode: string } | undefined;
   if (!lead) return { replied: false, reason: "lead inexistente" };
   if (lead.ai_mode !== "auto") return { replied: false, reason: `modo ${lead.ai_mode}` };
 
-  const lastInbound = db
+  const lastInbound = await db
     .prepare("SELECT body, created_at FROM messages WHERE lead_id = ? AND direction = 'in' ORDER BY created_at DESC LIMIT 1")
     .get(leadId) as { body: string; created_at: string } | undefined;
   if (!lastInbound) return { replied: false, reason: "sem mensagem recebida" };
 
   // não responde duas vezes à mesma mensagem
-  const lastOutbound = db
+  const lastOutbound = await db
     .prepare("SELECT created_at FROM messages WHERE lead_id = ? AND direction = 'out' ORDER BY created_at DESC LIMIT 1")
     .get(leadId) as { created_at: string } | undefined;
   if (lastOutbound && lastOutbound.created_at > lastInbound.created_at) {
@@ -239,8 +239,8 @@ export async function maybeAutoReply(leadId: number): Promise<{ replied: boolean
   }
 
   if (shouldEscalate(lastInbound.body)) {
-    db.prepare("UPDATE leads SET ai_mode = 'copilot' WHERE id = ?").run(leadId);
-    db.prepare("INSERT INTO events (lead_id, type, detail, created_at) VALUES (?, 'ai.handoff', ?, ?)").run(
+    await db.prepare("UPDATE leads SET ai_mode = 'copilot' WHERE id = ?").run(leadId);
+    await db.prepare("INSERT INTO events (lead_id, type, detail, created_at) VALUES (?, 'ai.handoff', ?, ?)").run(
       leadId,
       "Cliente pediu atendimento humano — IA pausada neste lead",
       nowStamp(),
@@ -251,20 +251,20 @@ export async function maybeAutoReply(leadId: number): Promise<{ replied: boolean
   const draft = await draftReply(leadId);
   if (!draft.text) return { replied: false, reason: draft.error ?? "falha ao gerar" };
 
-  const phone = (db.prepare("SELECT phone FROM leads WHERE id = ?").get(leadId) as { phone: string }).phone;
+  const phone = (await db.prepare("SELECT phone FROM leads WHERE id = ?").get(leadId) as { phone: string }).phone;
   const sent = await sendWhatsAppText(phone, draft.text);
   const stamp = nowStamp();
 
-  db.prepare(
+  await db.prepare(
     "INSERT INTO messages (lead_id, direction, body, status, template_key, provider_id, author, created_at) VALUES (?, 'out', ?, ?, 'ia', ?, 'ai', ?)",
   ).run(leadId, draft.text, sent.ok ? "delivered" : "failed", sent.providerId ?? null, stamp);
-  db.prepare("UPDATE leads SET last_outbound_at = ? WHERE id = ?").run(stamp, leadId);
+  await db.prepare("UPDATE leads SET last_outbound_at = ? WHERE id = ?").run(stamp, leadId);
 
   if (draft.handoff) {
-    db.prepare("UPDATE leads SET ai_mode = 'copilot' WHERE id = ?").run(leadId);
+    await db.prepare("UPDATE leads SET ai_mode = 'copilot' WHERE id = ?").run(leadId);
   }
 
-  db.prepare("INSERT INTO events (lead_id, type, detail, created_at) VALUES (?, 'ai.reply', ?, ?)").run(
+  await db.prepare("INSERT INTO events (lead_id, type, detail, created_at) VALUES (?, 'ai.reply', ?, ?)").run(
     leadId,
     `Resposta automática (${draft.model})${draft.simulated ? " · simulação" : ""}`,
     stamp,

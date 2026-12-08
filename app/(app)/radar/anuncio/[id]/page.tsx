@@ -55,7 +55,7 @@ export default async function AdDetailPage({
 }) {
   const { id } = await params;
   const query = await searchParams;
-  const ad = getAd(Number(id));
+  const ad = await getAd(Number(id));
   if (!ad) notFound();
 
   const days = daysRunning(ad);
@@ -64,16 +64,16 @@ export default async function AdDetailPage({
   const comments = parseComments(ad.best_comments);
   const redirects = parseRedirects(ad.redirect_chain);
   const tech = parseTech(ad.tech_stack);
-  const variants = getVariants(ad);
-  const brand = brandStats(ad.advertiser);
-  const boards = listCollections();
-  const inBoards = collectionsForAd(ad.id);
+  const variants = await getVariants(ad);
+  const brand = await brandStats(ad.advertiser);
+  const boards = await listCollections();
+  const inBoards = await collectionsForAd(ad.id);
   const tone = scoreTone(ad.winning_score);
   const collectionId = Number(query.colecao) || undefined;
-  const briefs = listBriefs(ad.id);
-  const origins = leadOriginsForAd(ad.id);
-  const analise = insightForAd(ad.id);
-  const campaignByBrief = new Map(campaignsForAd(ad.id).map((item) => [item.brief_id, item.id]));
+  const briefs = await listBriefs(ad.id);
+  const origins = await leadOriginsForAd(ad.id);
+  const analise = await insightForAd(ad.id);
+  const campaignByBrief = new Map((await campaignsForAd(ad.id)).map((item) => [item.brief_id, item.id]));
   const audience = defaultAudience(ad);
 
   const breakdown = winningScore({

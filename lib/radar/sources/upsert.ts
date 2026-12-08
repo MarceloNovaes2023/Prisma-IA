@@ -1,4 +1,4 @@
-import type { DatabaseSync } from "node:sqlite";
+import type { AppDb } from "@/lib/db";
 import { nowStamp } from "@/lib/format";
 import { indexAd } from "../db";
 import { buildSeries, fingerprintOf, momentumOf, parseSeries, winningScore } from "../score";
@@ -50,13 +50,13 @@ function dayOnly(value: string | null | undefined): string | null {
 }
 
 /** Recalcula score e agrupamento de todos os anúncios de um mesmo criativo. */
-export function recomputeFingerprints(db: DatabaseSync, fingerprints: string[]) {
+export async function recomputeFingerprints(db: AppDb, fingerprints: string[]) {
   const update = db.prepare(
     "UPDATE radar_ads SET winning_score = ?, momentum = ?, variant_count = ?, copy_count = ? WHERE id = ?",
   );
 
   for (const fingerprint of new Set(fingerprints)) {
-    const group = db
+    const group = await db
       .prepare(
         `SELECT id, advertiser, start_date, stop_date, likes, comments, shares, active, landing_domain, landing_title, tech_stack, cta
          FROM radar_ads WHERE fingerprint = ?`,
@@ -84,7 +84,7 @@ export function recomputeFingerprints(db: DatabaseSync, fingerprints: string[]) 
       const start = new Date(`${item.start_date}T00:00:00Z`).getTime();
       const end = item.stop_date ? new Date(`${item.stop_date}T00:00:00Z`).getTime() : Date.now();
       const days = Math.max(1, Math.round((end - start) / 86_400_000));
-      const seriesRow = db.prepare("SELECT likes_series FROM radar_ads WHERE id = ?").get(item.id) as {
+      const seriesRow = await db.prepare("SELECT likes_series FROM radar_ads WHERE id = ?").get(item.id) as {
         likes_series: string;
       };
       const series = parseSeries(seriesRow.likes_series);
@@ -105,12 +105,12 @@ export function recomputeFingerprints(db: DatabaseSync, fingerprints: string[]) 
         active: item.active === 1,
       });
 
-      update.run(score, Number(momentum.toFixed(2)), variants, copies, item.id);
+      await update.run(score, Number(momentum.toFixed(2)), variants, copies, item.id);
     }
   }
 }
 
-export function upsertAds(db: DatabaseSync, ads: IncomingAd[], source: string) {
+export async function upsertAds(db: AppDb, ads: IncomingAd[], source: string) {
   const insert = db.prepare(`
     INSERT INTO radar_ads (
       external_id, source, advertiser, advertiser_id, page_verified, network, start_date, stop_date,
@@ -123,7 +123,7 @@ export function upsertAds(db: DatabaseSync, ads: IncomingAd[], source: string) {
 
   const existing = db.prepare("SELECT id, advertiser FROM radar_ads WHERE external_id = ?");
   const knownBrands = new Set(
-    (db.prepare("SELECT name FROM radar_brands").all() as { name: string }[]).map((row) => row.name),
+    (await db.prepare("SELECT name FROM radar_brands").all() as { name: string }[]).map((row) => row.name),
   );
 
   let inserted = 0;
@@ -141,10 +141,10 @@ export function upsertAds(db: DatabaseSync, ads: IncomingAd[], source: string) {
     const url = ad.landing_url ?? null;
     // a fonte pode informar o domínio sem a URL completa (a Ad Library devolve o domínio exibido)
     const domain = ad.landing_domain ?? domainOf(url);
-    const reached = existing.get(ad.external_id) as { id: number; advertiser: string } | undefined;
+    const reached = await existing.get(ad.external_id) as { id: number; advertiser: string } | undefined;
 
     if (reached) {
-      db.prepare(
+      await db.prepare(
         `UPDATE radar_ads SET
            last_seen = ?, stop_date = ?, active = ?, body = ?, headline = ?, description = ?,
            landing_url = ?, landing_domain = ?, landing_title = ?, media_type = ?, cta = ?,
@@ -166,7 +166,7 @@ export function upsertAds(db: DatabaseSync, ads: IncomingAd[], source: string) {
         fingerprint,
         reached.id,
       );
-      indexAd(db, reached.id, {
+      await indexAd(db, reached.id, {
         body: ad.body,
         headline: ad.headline ?? null,
         landing_title: ad.landing_title ?? null,
@@ -180,7 +180,7 @@ export function upsertAds(db: DatabaseSync, ads: IncomingAd[], source: string) {
     const likes = ad.likes ?? 0;
     const series = likes > 0 ? buildSeries(likes, 30, "steady") : [];
 
-    const result = insert.run(
+    const result = await insert.run(
       ad.external_id,
       ad.source || source,
       ad.advertiser,
@@ -222,7 +222,7 @@ export function upsertAds(db: DatabaseSync, ads: IncomingAd[], source: string) {
     const id = Number(result.lastInsertRowid);
     inserted++;
 
-    indexAd(db, id, {
+    await indexAd(db, id, {
       body: ad.body,
       headline: ad.headline ?? null,
       landing_title: ad.landing_title ?? null,
@@ -231,11 +231,11 @@ export function upsertAds(db: DatabaseSync, ads: IncomingAd[], source: string) {
     });
 
     // alertas: marca monitorada publicou algo novo
-    const brand = db
+    const brand = await db
       .prepare("SELECT id FROM radar_brands WHERE name = ? OR (domain IS NOT NULL AND domain = ?)")
       .get(ad.advertiser, domain) as { id: number } | undefined;
     if (brand || knownBrands.has(ad.advertiser)) {
-      db.prepare("INSERT INTO radar_alerts (kind, ad_id, brand_id, detail, created_at) VALUES (?, ?, ?, ?, ?)").run(
+      await db.prepare("INSERT INTO radar_alerts (kind, ad_id, brand_id, detail, created_at) VALUES (?, ?, ?, ?, ?)").run(
         "new_ad",
         id,
         brand?.id ?? null,
@@ -245,11 +245,11 @@ export function upsertAds(db: DatabaseSync, ads: IncomingAd[], source: string) {
     }
 
     // alertas: criativo já rodando em outra conta (clone)
-    const sameCreative = db
+    const sameCreative = await db
       .prepare("SELECT advertiser FROM radar_ads WHERE fingerprint = ? AND id <> ? LIMIT 3")
       .all(fingerprint, id) as { advertiser: string }[];
     if (sameCreative.length > 0 && sameCreative.some((other) => other.advertiser !== ad.advertiser)) {
-      db.prepare("INSERT INTO radar_alerts (kind, ad_id, brand_id, detail, created_at) VALUES (?, ?, ?, ?, ?)").run(
+      await db.prepare("INSERT INTO radar_alerts (kind, ad_id, brand_id, detail, created_at) VALUES (?, ?, ?, ?, ?)").run(
         "clone",
         id,
         brand?.id ?? null,
@@ -259,17 +259,17 @@ export function upsertAds(db: DatabaseSync, ads: IncomingAd[], source: string) {
     }
   }
 
-  recomputeFingerprints(db, touched);
+  await recomputeFingerprints(db, touched);
   return { inserted, updated };
 }
 
-export function recordSync(
-  db: DatabaseSync,
+export async function recordSync(
+  db: AppDb,
   source: string,
   status: string,
   payload: { fetched: number; inserted: number; updated: number; message?: string | null; durationMs: number },
 ) {
-  db.prepare(
+  await db.prepare(
     `INSERT INTO radar_syncs (source, status, fetched, inserted, updated, message, started_at, finished_at, duration_ms)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(

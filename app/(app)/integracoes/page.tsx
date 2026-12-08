@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
 export default async function IntegracoesPage() {
   const provider = getProvider();
   const ai = getAiConfig();
-  const aiSettings = getAiSettings();
+  const aiSettings = await getAiSettings();
   const payments = getPaymentProvider();
   const head = await headers();
   const host = head.get("host") ?? "localhost:3100";
@@ -97,7 +97,7 @@ export default async function IntegracoesPage() {
               </code>
             </div>
             <p className="text-[10.5px] leading-relaxed text-dim">
-              A rota valida o handshake GET (hub.challenge) e processa POST no formato da Cloud API: cria o lead se
+              A rota valida o handshake await GET (hub.challenge) e processa POST no formato da Cloud API: cria o lead se
               não existir, registra a mensagem, ajusta o score pela intenção detectada e responde no primeiro
               contato.
             </p>

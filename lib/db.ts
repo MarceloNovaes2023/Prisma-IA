@@ -1,10 +1,123 @@
-import { DatabaseSync } from "node:sqlite";
+// lib/db.ts — NOVO (drop-in replacement, commit fcc7088)
+// Camada única de dados da Prisma IA, com dois backends e UMA interface assíncrona:
+//   (a) local / Node: SQLite via node:sqlite (npm run dev, testes) — arquivo ./data/fluxo.db
+//   (b) Cloudflare Workers: D1 via binding DB (getCloudflareContext().env.DB)
+//
+// Regras:
+// - getDb() é async e devolve AppDb. prepare() é síncrono; all()/first()/get()/run()/exec() são async.
+// - NUNCA importar "node:sqlite" no topo: o import é dinâmico e só acontece no modo Node
+//   (mesmo padrão que instrumentation.ts já usa). No Worker o caminho D1 retorna antes.
+// - Na D1 NUNCA rodar seed automático (não criar leads falsos em produção) e NUNCA usar PRAGMA.
+// - No SQLite local o seed continua igual a antes (só quando a tabela leads está vazia);
+//   para começar vazio, apague data/fluxo.db ou rode com FLUXO_SEED=0.
 import fs from "node:fs";
 import path from "node:path";
+import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { VERTICALS, renderTemplate, scoreLead } from "./verticals";
 import { normalizePhone } from "./whatsapp";
 
-const globalForDb = globalThis as unknown as { __fluxoDb?: DatabaseSync };
+export type DbValue = string | number | null;
+export type DbRow = Record<string, unknown>;
+export type DbRunResult = { lastInsertRowid: number; changes: number };
+
+export interface AppDbStatement {
+  all(...params: DbValue[]): Promise<DbRow[]>;
+  first(...params: DbValue[]): Promise<DbRow | undefined>;
+  /** Alias de first(), para os chamadores que usavam .get() no node:sqlite. */
+  get(...params: DbValue[]): Promise<DbRow | undefined>;
+  run(...params: DbValue[]): Promise<DbRunResult>;
+}
+
+export interface AppDb {
+  prepare(sql: string): AppDbStatement;
+  exec(sql: string): Promise<void>;
+  readonly backend: "sqlite" | "d1";
+}
+
+// Tipo mínimo do binding D1 (evita depender de `wrangler types` / CloudflareEnv).
+export type D1DatabaseLike = {
+  prepare(sql: string): {
+    bind(...params: unknown[]): {
+      all(): Promise<{ results?: Record<string, unknown>[] }>;
+      first(): Promise<Record<string, unknown> | null>;
+      run(): Promise<{ meta?: { last_row_id?: number | null; changes?: number } }>;
+    };
+  };
+  exec(sql: string): Promise<unknown>;
+};
+
+/* ------------------------- backend SQLite (Node) ------------------------- */
+
+class SqliteStatement implements AppDbStatement {
+  constructor(private stmt: StatementSync) {}
+  async all(...params: DbValue[]): Promise<DbRow[]> {
+    return this.stmt.all(...params) as DbRow[];
+  }
+  async first(...params: DbValue[]): Promise<DbRow | undefined> {
+    return (this.stmt.get(...params) ?? undefined) as DbRow | undefined;
+  }
+  async get(...params: DbValue[]): Promise<DbRow | undefined> {
+    return this.first(...params);
+  }
+  async run(...params: DbValue[]): Promise<DbRunResult> {
+    const r = this.stmt.run(...params);
+    return { lastInsertRowid: Number(r.lastInsertRowid), changes: Number(r.changes) };
+  }
+}
+
+class SqliteDb implements AppDb {
+  readonly backend = "sqlite" as const;
+  constructor(private db: DatabaseSync) {}
+  prepare(sql: string): AppDbStatement {
+    return new SqliteStatement(this.db.prepare(sql));
+  }
+  async exec(sql: string): Promise<void> {
+    this.db.exec(sql);
+  }
+}
+
+/* --------------------------- backend D1 (Workers) --------------------------- */
+
+class D1Statement implements AppDbStatement {
+  constructor(
+    private d1: D1DatabaseLike,
+    private sql: string,
+  ) {}
+  async all(...params: DbValue[]): Promise<DbRow[]> {
+    const res = await this.d1.prepare(this.sql).bind(...params).all();
+    return (res.results ?? []) as DbRow[];
+  }
+  async first(...params: DbValue[]): Promise<DbRow | undefined> {
+    const row = await this.d1.prepare(this.sql).bind(...params).first();
+    return (row ?? undefined) as DbRow | undefined;
+  }
+  async get(...params: DbValue[]): Promise<DbRow | undefined> {
+    return this.first(...params);
+  }
+  async run(...params: DbValue[]): Promise<DbRunResult> {
+    const res = await this.d1.prepare(this.sql).bind(...params).run();
+    return { lastInsertRowid: res.meta?.last_row_id ?? 0, changes: res.meta?.changes ?? 0 };
+  }
+}
+
+class D1Db implements AppDb {
+  readonly backend = "d1" as const;
+  constructor(private d1: D1DatabaseLike) {}
+  prepare(sql: string): AppDbStatement {
+    return new D1Statement(this.d1, sql);
+  }
+  async exec(sql: string): Promise<void> {
+    // A D1 não aceita PRAGMA e o exec() com vários statements é frágil:
+    // divide o script e roda statement por statement. O SCHEMA não tem
+    // ponto-e-vírgula dentro de strings, então a divisão é segura aqui.
+    for (const part of sql.split(";")) {
+      const stmt = part.trim();
+      if (stmt) await this.d1.prepare(stmt).bind().run();
+    }
+  }
+}
+
+/* ------------------------------- schema -------------------------------- */
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS leads (
@@ -178,7 +291,8 @@ function pick<T>(random: () => number, list: T[]): T {
   return list[Math.floor(random() * list.length)];
 }
 
-function seed(db: DatabaseSync) {
+/** Seed de demonstração — SÓ roda no SQLite local. Nunca na D1 (produção). */
+async function seed(db: AppDb) {
   const random = rng(20261029);
   const insertLead = db.prepare(`
     INSERT INTO leads (name, phone, email, vertical, stage, score, source, tags, value, owner, city, answers, notes, opted_in, created_at, last_inbound_at, last_outbound_at)
@@ -247,28 +361,30 @@ function seed(db: DatabaseSync) {
       const createdAt = iso(daysAgo, 8 + Math.floor(random() * 9), Math.floor(random() * 59));
 
       const leadId = Number(
-        insertLead.run(
-          name,
-          phone,
-          `${name.split(" ")[0].toLowerCase()}@email.com`,
-          vertical.slug,
-          stage.key,
-          score,
-          source,
-          tags,
-          value,
-          owner,
-          city,
-          JSON.stringify(answers),
-          null,
-          createdAt,
-          null,
-          null,
+        (
+          await insertLead.run(
+            name,
+            phone,
+            `${name.split(" ")[0].toLowerCase()}@email.com`,
+            vertical.slug,
+            stage.key,
+            score,
+            source,
+            tags,
+            value,
+            owner,
+            city,
+            JSON.stringify(answers),
+            null,
+            createdAt,
+            null,
+            null,
+          )
         ).lastInsertRowid,
       );
 
-      db.prepare("UPDATE leads SET ai_mode = ? WHERE id = ?").run(aiMode, leadId);
-      insertEvent.run(leadId, "lead.created", `Lead captado via ${source}`, createdAt);
+      await db.prepare("UPDATE leads SET ai_mode = ? WHERE id = ?").run(aiMode, leadId);
+      await insertEvent.run(leadId, "lead.created", `Lead captado via ${source}`, createdAt);
 
       // conversa
       const messageCount = 2 + Math.floor(random() * 5);
@@ -293,17 +409,17 @@ function seed(db: DatabaseSync) {
             procedimento: vertical.qualification[0].options[0].label,
             veiculo: "Onix 2023",
           });
-          insertMessage.run(leadId, "out", body, "delivered", step.label, moment);
+          await insertMessage.run(leadId, "out", body, "delivered", step.label, moment);
           if (!lastOutbound || moment > lastOutbound) lastOutbound = moment;
         } else {
           const body = pick(random, CLIENT_REPLIES);
-          insertMessage.run(leadId, "in", body, "received", null, moment);
+          await insertMessage.run(leadId, "in", body, "received", null, moment);
           if (!lastInbound || moment > lastInbound) lastInbound = moment;
         }
       }
-      db.prepare(
-        "UPDATE leads SET last_inbound_at = ?, last_outbound_at = ? WHERE id = ?",
-      ).run(lastInbound, lastOutbound, leadId);
+      await db
+        .prepare("UPDATE leads SET last_inbound_at = ?, last_outbound_at = ? WHERE id = ?")
+        .run(lastInbound, lastOutbound, leadId);
 
       // follow-ups pendentes
       if (!stage.kind && random() > 0.35) {
@@ -311,7 +427,7 @@ function seed(db: DatabaseSync) {
         const stepIndex = Math.min(vertical.cadence.length - 1, stageIndex + 1);
         const step = vertical.cadence[stepIndex];
         const dueOffset = Math.floor(random() * 5) - 2;
-        insertFollowup.run(
+        await insertFollowup.run(
           leadId,
           stepIndex,
           iso(Math.max(0, daysAgo - step.day) + dueOffset, 9, 30),
@@ -341,28 +457,30 @@ function seed(db: DatabaseSync) {
         const cashbackStatus =
           cashback === 0 ? "none" : status === "entregue" ? pick(random, ["credited", "redeemed"]) : "pending";
         const orderId = Number(
-          insertOrder.run(
-            leadId,
-            `FL-${2400 + Math.floor(random() * 900)}`,
-            `${vertical.short} · ${vertical.qualification[0].options[0].label}`,
-            total,
-            status,
-            status === "producao" ? null : pick(random, CARRIERS),
-            status === "producao" ? null : `${pick(random, ["BR", "JL", "LG"])}${Math.floor(random() * 900000000 + 100000000)}BR`,
-            cashback,
-            cashbackStatus,
-            iso(daysAgo, 10),
-            status === "entregue" ? iso(Math.max(0, daysAgo - 2), 16) : null,
+          (
+            await insertOrder.run(
+              leadId,
+              `FL-${2400 + Math.floor(random() * 900)}`,
+              `${vertical.short} · ${vertical.qualification[0].options[0].label}`,
+              total,
+              status,
+              status === "producao" ? null : pick(random, CARRIERS),
+              status === "producao" ? null : `${pick(random, ["BR", "JL", "LG"])}${Math.floor(random() * 900000000 + 100000000)}BR`,
+              cashback,
+              cashbackStatus,
+              iso(daysAgo, 10),
+              status === "entregue" ? iso(Math.max(0, daysAgo - 2), 16) : null,
+            )
           ).lastInsertRowid,
         );
 
         // metade dos pedidos nasce com cobrança paga, metade aguardando PIX
         const pendingPayment = status === "producao" && random() > 0.45;
         if (pendingPayment) {
-          db.prepare("UPDATE orders SET status = 'aguardando' WHERE id = ?").run(orderId);
+          await db.prepare("UPDATE orders SET status = 'aguardando' WHERE id = ?").run(orderId);
         }
         const paymentCode = `PAY-${(9100 + paymentCursor++).toString()}`;
-        insertPayment.run(
+        await insertPayment.run(
           paymentCode,
           leadId,
           orderId,
@@ -378,66 +496,140 @@ function seed(db: DatabaseSync) {
     }
   }
 
-  db.prepare(
-    "INSERT INTO broadcasts (name, vertical, stage_filter, template, total, sent, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-  ).run(
-    "Reativação · coleção primavera",
-    "moda-atacado",
-    "catalogo",
-    "Oi {primeiro_nome}! Chegou a coleção nova com as peças que mais giram. Quer receber o catálogo atualizado?",
-    68,
-    61,
-    "concluido",
-    iso(6, 14),
-  );
-  db.prepare(
-    "INSERT INTO broadcasts (name, vertical, stage_filter, template, total, sent, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-  ).run(
-    "Agenda aberta · avaliação gratuita",
-    "estetica",
-    "qualificado",
-    "Oi {primeiro_nome}! Abri 6 horários de avaliação gratuita essa semana. Quer que eu reserve um pra você?",
-    24,
-    24,
-    "concluido",
-    iso(3, 9),
-  );
+  await db
+    .prepare(
+      "INSERT INTO broadcasts (name, vertical, stage_filter, template, total, sent, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .run(
+      "Reativação · coleção primavera",
+      "moda-atacado",
+      "catalogo",
+      "Oi {primeiro_nome}! Chegou a coleção nova com as peças que mais giram. Quer receber o catálogo atualizado?",
+      68,
+      61,
+      "concluido",
+      iso(6, 14),
+    );
+  await db
+    .prepare(
+      "INSERT INTO broadcasts (name, vertical, stage_filter, template, total, sent, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .run(
+      "Agenda aberta · avaliação gratuita",
+      "estetica",
+      "qualificado",
+      "Oi {primeiro_nome}! Abri 6 horários de avaliação gratuita essa semana. Quer que eu reserve um pra você?",
+      24,
+      24,
+      "concluido",
+      iso(3, 9),
+    );
 
-  db.prepare("INSERT INTO settings (key, value) VALUES (?, ?)").run("workspace", "PRISMA IA · Operação comercial");
-  db.prepare("INSERT INTO settings (key, value) VALUES (?, ?)").run("whatsapp_mode", "sandbox");
+  await db.prepare("INSERT INTO settings (key, value) VALUES (?, ?)").run("workspace", "PRISMA IA · Operação comercial");
+  await db.prepare("INSERT INTO settings (key, value) VALUES (?, ?)").run("whatsapp_mode", "sandbox");
 }
 
-function ensureColumn(db: DatabaseSync, table: string, column: string, definition: string) {
-  const columns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+async function ensureColumn(db: AppDb, table: string, column: string, definition: string) {
+  if (db.backend === "d1") {
+    // A D1 não tem PRAGMA. Lê o DDL da tabela em sqlite_master e só altera se faltar.
+    // Se a leitura falhar, não quebra o boot: o schema novo já inclui a coluna.
+    try {
+      const row = await db
+        .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?")
+        .first(table);
+      const ddl = String(row?.sql ?? "");
+      if (ddl && !new RegExp(`\\b${column}\\b`).test(ddl)) {
+        await db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+      }
+    } catch {
+      // best-effort: tabelas criadas pelo workflow já vêm com o schema atual
+    }
+    return;
+  }
+  const columns = (await db.prepare(`PRAGMA table_info(${table})`).all()) as { name: string }[];
   if (!columns.some((item) => item.name === column)) {
-    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    await db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
   }
 }
 
-export function getDb(): DatabaseSync {
-  if (globalForDb.__fluxoDb) return globalForDb.__fluxoDb;
+/* ------------------------------ getDb ---------------------------------- */
 
+const globalForDb = globalThis as unknown as {
+  __fluxoDb?: AppDb;
+  __fluxoDbPromise?: Promise<AppDb>;
+};
+
+async function getD1Binding(): Promise<D1DatabaseLike | null> {
+  try {
+    const mod = await import("@opennextjs/cloudflare");
+    const ctx = mod.getCloudflareContext() as { env?: { DB?: D1DatabaseLike } };
+    return ctx?.env?.DB ?? null;
+  } catch {
+    // fora do Worker (next dev, testes, build): sem binding D1
+    return null;
+  }
+}
+
+export async function getDb(): Promise<AppDb> {
+  if (globalForDb.__fluxoDb) return globalForDb.__fluxoDb;
+  // Trava de inicialização: sem ela, dois chamadores concorrentes (ex.: cold start
+  // do servidor ou beforeEach dos testes) criariam o banco duas vezes e o seed
+  // rodaria em duplicado -> UNIQUE constraint failed em leads.phone.
+  if (globalForDb.__fluxoDbPromise) return globalForDb.__fluxoDbPromise;
+  const init = initDb();
+  globalForDb.__fluxoDbPromise = init;
+  try {
+    return await init;
+  } catch (error) {
+    // falha de init não pode ficar cacheada: próxima chamada tenta de novo
+    if (globalForDb.__fluxoDbPromise === init) delete globalForDb.__fluxoDbPromise;
+    throw error;
+  }
+}
+
+async function initDb(): Promise<AppDb> {
+
+  // 1) Cloudflare Workers: D1 via binding DB (wrangler.ci.jsonc)
+  const d1 = await getD1Binding();
+  if (d1) {
+    const db: AppDb = new D1Db(d1);
+    await db.exec(SCHEMA);
+    await ensureColumn(db, "messages", "author", "TEXT NOT NULL DEFAULT 'human'");
+    await ensureColumn(db, "leads", "ai_mode", "TEXT NOT NULL DEFAULT 'copilot'");
+    // SEM seed na nuvem: o primeiro deploy não pode criar ~64 leads falsos.
+    globalForDb.__fluxoDb = db;
+    return db;
+  }
+
+  // 2) Fora do Worker: SQLite local. No runtime "edge" sem D1, é erro de config.
+  if (process.env.NEXT_RUNTIME === "edge") {
+    throw new Error("Banco D1 não configurado: o binding DB não foi encontrado no Worker.");
+  }
+  const { DatabaseSync } = await import("node:sqlite");
   const file = process.env.FLUXO_DB ?? path.join(process.cwd(), "data", "fluxo.db");
   if (file !== ":memory:") fs.mkdirSync(path.dirname(file), { recursive: true });
 
-  const db = new DatabaseSync(file);
-  db.exec("PRAGMA journal_mode = WAL;");
-  db.exec("PRAGMA foreign_keys = ON;");
+  const raw = new DatabaseSync(file);
+  raw.exec("PRAGMA journal_mode = WAL;");
+  raw.exec("PRAGMA foreign_keys = ON;");
   // várias instâncias escrevem no mesmo arquivo: espera a trava do SQLite em vez de falhar na hora
-  db.exec("PRAGMA busy_timeout = 5000;");
-  db.exec(SCHEMA);
+  raw.exec("PRAGMA busy_timeout = 5000;");
+  const db: AppDb = new SqliteDb(raw);
+  await db.exec(SCHEMA);
 
   // migrações incrementais para bancos criados antes de IA e pagamentos
-  ensureColumn(db, "messages", "author", "TEXT NOT NULL DEFAULT 'human'");
-  ensureColumn(db, "leads", "ai_mode", "TEXT NOT NULL DEFAULT 'copilot'");
+  await ensureColumn(db, "messages", "author", "TEXT NOT NULL DEFAULT 'human'");
+  await ensureColumn(db, "leads", "ai_mode", "TEXT NOT NULL DEFAULT 'copilot'");
 
   // telefone sempre em dígitos (E.164 sem +), igual ao que a Cloud API entrega
-  db.exec(
-    "UPDATE leads SET phone = replace(replace(replace(phone,'+',''),' ',''),'-','') WHERE phone LIKE '+%' OR phone LIKE '% %' OR phone LIKE '%-%'",
-  );
+  await db
+    .prepare(
+      "UPDATE leads SET phone = replace(replace(replace(phone,'+',''),' ',''),'-','') WHERE phone LIKE '+%' OR phone LIKE '% %' OR phone LIKE '%-%'",
+    )
+    .run();
 
-  const count = db.prepare("SELECT COUNT(*) AS n FROM leads").get() as { n: number };
-  if (count.n === 0) seed(db);
+  const count = (await db.prepare("SELECT COUNT(*) AS n FROM leads").first()) as { n: number };
+  if (count.n === 0 && process.env.FLUXO_SEED !== "0") await seed(db);
 
   globalForDb.__fluxoDb = db;
   return db;

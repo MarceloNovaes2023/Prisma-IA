@@ -98,7 +98,7 @@ export async function sendErrorRateAlert(params: {
 
   const detail = `Taxa de falha de ${params.failureRate.toFixed(1)}% sobre as últimas ${params.windowSize} execuções (mínimo ${params.minRuns} para contabilizar).`;
 
-  return sendKnockAlert({
+  return await sendKnockAlert({
     userId: params.userId,
     kind: "source_error_rate",
     detail,
@@ -114,7 +114,7 @@ export async function sendSourceDownAlert(params: {
   source: string;
   message: string;
 }): Promise<{ ok: boolean; error?: string }> {
-  return sendKnockAlert({
+  return await sendKnockAlert({
     userId: params.userId,
     kind: "source_down",
     detail: `${params.message} — ${params.source.toUpperCase()}`,
@@ -132,7 +132,7 @@ export async function sendSourceOkAlert(params: {
 }): Promise<{ ok: boolean; error?: string }> {
   const detail = `A ${params.source.toUpperCase()} voltou a sincronizar após ${params.streak} falha(s) seguida(s).`;
 
-  return sendKnockAlert({
+  return await sendKnockAlert({
     userId: params.userId,
     kind: "source_ok",
     detail,

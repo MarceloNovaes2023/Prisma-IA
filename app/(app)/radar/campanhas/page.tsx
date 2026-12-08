@@ -13,7 +13,7 @@ export default async function CampanhasPage({
   searchParams: Promise<{ ok?: string; erro?: string }>;
 }) {
   const { ok, erro } = await searchParams;
-  const campaigns = listCampaigns();
+  const campaigns = await listCampaigns();
   const totalBudget = campaigns.reduce((acc, campaign) => acc + campaign.budget, 0);
   const totalItems = campaigns.reduce((acc, campaign) => acc + campaign.checklist.length, 0);
   const doneItems = campaigns.reduce(

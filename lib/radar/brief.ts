@@ -53,7 +53,7 @@ function localBrief(ad: RadarAd, variants: number): Brief {
 }
 
 export async function createBrief(ad: RadarAd): Promise<Brief> {
-  const variants = getVariants(ad).length;
+  const variants = (await getVariants(ad)).length;
   const config = getAiConfig();
   if (!config.configured || !config.key) return localBrief(ad, variants);
 

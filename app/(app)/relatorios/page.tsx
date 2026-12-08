@@ -6,9 +6,9 @@ import { VERTICALS } from "@/lib/verticals";
 
 export const dynamic = "force-dynamic";
 
-export default function RelatoriosPage() {
-  const overview = getOverview();
-  const reports = getReports();
+export default async function RelatoriosPage() {
+  const overview = await getOverview();
+  const reports = await getReports();
   const maxWeek = Math.max(...reports.weekly.map((week) => week.leads), 1);
   const totalLeads = reports.byVertical.reduce((acc, row) => acc + row.leads, 0);
   const totalRevenue = reports.byVertical.reduce((acc, row) => acc + row.revenue, 0);

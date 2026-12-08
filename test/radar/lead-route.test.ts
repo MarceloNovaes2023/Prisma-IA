@@ -20,26 +20,26 @@ async function createLead(body: unknown, headers: Record<string, string> = {}) {
   return { status: response.status, payload: (await response.json()) as LeadPayload };
 }
 
-function leadByPhone(phone: string) {
-  return getDb()
+async function leadByPhone(phone: string) {
+  return await (await getDb())
     .prepare("SELECT id, name, phone, vertical, stage, score, source, city FROM leads WHERE phone = ?")
     .get(phone) as
     | { id: number; name: string; phone: string; vertical: string; stage: string; score: number; source: string; city: string | null }
     | undefined;
 }
 
-function originsFor(leadId: number) {
-  return getDb()
+async function originsFor(leadId: number) {
+  return await (await getDb())
     .prepare("SELECT lead_id, ad_id, collection_id FROM radar_lead_origins WHERE lead_id = ?")
     .all(leadId) as { lead_id: number; ad_id: number; collection_id: number | null }[];
 }
 
-beforeAll(() => {
-  fixtures = seedRadarFixtures();
+beforeAll(async () => {
+  fixtures = await seedRadarFixtures();
   clearRadarKeys();
 });
 
-afterAll(() => {
+afterAll(async () => {
   cleanupTestDatabase(dbFile);
 });
 
@@ -59,7 +59,7 @@ describe("POST /api/radar/lead", () => {
     expect(payload.inbox).toBe(`/inbox?lead=${payload.leadId}`);
     expect(payload.score).toBeGreaterThanOrEqual(0);
 
-    const lead = leadByPhone("5562999990001");
+    const lead = await leadByPhone("5562999990001");
     expect(lead).toBeDefined();
     expect(lead).toMatchObject({
       id: payload.leadId,
@@ -70,11 +70,11 @@ describe("POST /api/radar/lead", () => {
       city: "Goiânia",
     });
 
-    expect(originsFor(payload.leadId!)).toEqual([
+    expect(await originsFor(payload.leadId!)).toEqual([
       { lead_id: payload.leadId, ad_id: fixtures.bella, collection_id: fixtures.atacado },
     ]);
 
-    const event = getDb()
+    const event = await (await getDb())
       .prepare("SELECT type, detail FROM events WHERE lead_id = ? AND type = 'radar.lead'")
       .get(payload.leadId!) as { type: string; detail: string } | undefined;
     expect(event?.detail).toContain(`Lead criado da prancha "${fixtures.atacadoName}"`);
@@ -93,15 +93,15 @@ describe("POST /api/radar/lead", () => {
     expect(status).toBe(200);
     expect(payload.created).toBe(false);
 
-    const lead = leadByPhone("5562999990001");
+    const lead = await leadByPhone("5562999990001");
     expect(lead?.id).toBe(payload.leadId);
 
-    const duplicates = getDb()
+    const duplicates = await (await getDb())
       .prepare("SELECT COUNT(*) AS n FROM leads WHERE phone = ?")
       .get("5562999990001") as { n: number };
     expect(duplicates.n).toBe(1);
 
-    expect(originsFor(payload.leadId!)).toHaveLength(1);
+    expect(await originsFor(payload.leadId!)).toHaveLength(1);
   });
 
   it("recusa anúncio que não está na prancha", async () => {
@@ -115,7 +115,7 @@ describe("POST /api/radar/lead", () => {
 
     expect(status).toBe(400);
     expect(payload.error).toBe("este anúncio não está na prancha");
-    expect(leadByPhone("5562988880002")).toBeUndefined();
+    expect(await leadByPhone("5562988880002")).toBeUndefined();
   });
 
   it("exige adId, collectionId, nome, telefone e nicho", async () => {

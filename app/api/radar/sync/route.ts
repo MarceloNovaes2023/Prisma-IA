@@ -51,9 +51,9 @@ async function handle(request: NextRequest) {
 }
 
 export async function GET(request: NextRequest) {
-  return handle(request);
+  return await handle(request);
 }
 
 export async function POST(request: NextRequest) {
-  return handle(request);
+  return await handle(request);
 }

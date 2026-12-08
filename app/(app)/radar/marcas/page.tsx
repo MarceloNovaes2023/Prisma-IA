@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 
 export default async function MarcasPage({ searchParams }: { searchParams: Promise<{ ok?: string }> }) {
   const { ok } = await searchParams;
-  const brands = listBrands();
+  const brands = await listBrands();
 
   return (
     <div className="mx-auto max-w-[1200px] space-y-4">

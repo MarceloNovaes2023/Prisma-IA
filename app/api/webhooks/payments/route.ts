@@ -49,7 +49,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true, status: payment.status ?? "ignorado" });
     }
 
-    const local = getPaymentByCode(payment.external_reference);
+    const local = await getPaymentByCode(payment.external_reference);
     if (!local) return NextResponse.json({ ok: true, skipped: "cobrança não encontrada" });
 
     const result = await confirmPayment(local.code, "mercadopago");

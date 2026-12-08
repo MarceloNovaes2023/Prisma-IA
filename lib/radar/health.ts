@@ -54,9 +54,9 @@ function average(values: number[]): number {
  * Série diária da coleta: o que entrou, quantas execuções e quanto tempo elas
  * levaram. Dias sem execução aparecem com zero para a curva não mentir.
  */
-export function dailyCollectHealth(days = 14): DailyCollectHealth[] {
+export async function dailyCollectHealth(days = 14): Promise<DailyCollectHealth[]> {
   const safeDays = Math.min(90, Math.max(1, Math.round(days)));
-  const rows = radarDb()
+  const rows = await (await radarDb())
     .prepare(
       `SELECT source, status, inserted, updated, duration_ms, started_at, message
        FROM radar_syncs WHERE started_at >= ? ORDER BY started_at ASC`,
@@ -93,9 +93,9 @@ export function dailyCollectHealth(days = 14): DailyCollectHealth[] {
 }
 
 /** Falhas, volume e latência por fonte na janela analisada. */
-export function sourceHealth(days = 30): SourceHealth[] {
+export async function sourceHealth(days = 30): Promise<SourceHealth[]> {
   const safeDays = Math.min(180, Math.max(1, Math.round(days)));
-  const rows = radarDb()
+  const rows = await (await radarDb())
     .prepare(
       `SELECT source, status, inserted, updated, duration_ms, started_at, message
        FROM radar_syncs WHERE started_at >= ? ORDER BY started_at ASC`,

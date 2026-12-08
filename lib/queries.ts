@@ -369,7 +369,7 @@ export type ReportData = {
   bySource: { source: string; leads: number; won: number; conversion: number; revenue: number }[];
   byOwner: { owner: string; leads: number; won: number; revenue: number; conversion: number }[];
   weekly: { week: string; leads: number; won: number; revenue: number }[];
-  cashback: { total: number; pending: number; credited: number; redeemed: number; orders: number }[];
+  cashback: { total: number; pending: number; credited: number; redeemed: number; orders: number };
   sla: { owner: string; minutes: number; conversations: number }[];
 };
 

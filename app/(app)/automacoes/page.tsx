@@ -15,21 +15,21 @@ import { VERTICALS, verticalBySlug } from "@/lib/verticals";
 export const dynamic = "force-dynamic";
 
 export default async function AutomacoesPage() {
-  const db = getDb();
-  const pending = db
+  const db = await getDb();
+  const pending = await db
     .prepare("SELECT COUNT(*) AS n FROM followups WHERE status = 'pending'")
     .get() as { n: number };
-  const overdue = db
+  const overdue = await db
     .prepare("SELECT COUNT(*) AS n FROM followups WHERE status = 'pending' AND due_at <= datetime('now')")
     .get() as { n: number };
-  const sentToday = db
+  const sentToday = await db
     .prepare("SELECT COUNT(*) AS n FROM messages WHERE direction = 'out' AND date(created_at) = date('now')")
     .get() as { n: number };
-  const done = db
+  const done = await db
     .prepare("SELECT COUNT(*) AS n FROM followups WHERE status = 'done'")
     .get() as { n: number };
 
-  const due = db
+  const due = await db
     .prepare(
       `SELECT f.id, f.due_at, f.step, f.template, l.id AS lead_id, l.name, l.vertical, l.score
        FROM followups f JOIN leads l ON l.id = f.lead_id
@@ -47,7 +47,7 @@ export default async function AutomacoesPage() {
     score: number;
   }[];
 
-  const upcoming = db
+  const upcoming = await db
     .prepare(
       `SELECT f.id, f.due_at, f.step, f.template, l.id AS lead_id, l.name, l.vertical
        FROM followups f JOIN leads l ON l.id = f.lead_id
@@ -56,8 +56,8 @@ export default async function AutomacoesPage() {
     )
     .all() as { id: number; due_at: string; step: number; template: string; lead_id: number; name: string; vertical: string }[];
 
-  const broadcasts = listBroadcasts();
-  const optedIn = listLeads({ limit: 1000 }).filter((lead) => lead.opted_in);
+  const broadcasts = await listBroadcasts();
+  const optedIn = (await listLeads({ limit: 1000 })).filter((lead) => lead.opted_in);
   const segments = VERTICALS.map((vertical) => ({
     vertical,
     count: optedIn.filter((lead) => lead.vertical === vertical.slug).length,

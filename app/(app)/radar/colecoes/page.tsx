@@ -19,23 +19,25 @@ export default async function ColecoesPage({
   searchParams: Promise<{ ok?: string; erro?: string }>;
 }) {
   const { ok, erro } = await searchParams;
-  const boards = listCollections();
-  const revenue = boardRevenue();
+  const boards = await listCollections();
+  const revenue = await boardRevenue();
   const revenueById = new Map(revenue.map((row) => [row.collection_id, row]));
   const ranking = revenue.filter((row) => row.leads > 0);
   const leader = ranking.find((row) => row.revenue > 0);
   const maxRevenue = Math.max(1, ...ranking.map((row) => row.revenue));
 
-  const withAds = boards.map((board) => {
-    const result = searchAds({ colecao: String(board.id) });
-    return {
-      board,
-      ads: result.rows.slice(0, 4),
-      all: result.rows,
-      briefs: briefsForCollection(board.id),
-      leads: leadsFromBoard(board.id),
-    };
-  });
+  const withAds = await Promise.all(
+    boards.map(async (board) => {
+      const result = await searchAds({ colecao: String(board.id) });
+      return {
+        board,
+        ads: result.rows.slice(0, 4),
+        all: result.rows,
+        briefs: await briefsForCollection(board.id),
+        leads: await leadsFromBoard(board.id),
+      };
+    }),
+  );
 
   return (
     <div className="mx-auto max-w-[1400px] space-y-4">

@@ -32,9 +32,9 @@ export default async function PagamentosPage({
   const protocol = host.startsWith("localhost") || host.startsWith("127.0.0.1") ? "http" : "https";
   const baseUrl = `${protocol}://${host}`;
 
-  const payments = listPayments();
+  const payments = await listPayments();
   const provider = getPaymentProvider();
-  const leads = listLeads({ limit: 120 }).filter(
+  const leads = (await listLeads({ limit: 120 })).filter(
     (lead) => !["fechado", "perdido", "entregue", "vendido", "ativo", "onboarding", "recompra", "retorno"].includes(lead.stage),
   );
 

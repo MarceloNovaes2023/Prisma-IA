@@ -16,8 +16,8 @@ const ENV_KEYS = [
   "RADAR_ERROR_RATE_MIN_RUNS",
 ] as const;
 
-function push(source: string, status: "ok" | "error" | "skipped", message = "") {
-  radarDb()
+async function push(source: string, status: "ok" | "error" | "skipped", message = "") {
+  await (await radarDb())
     .prepare(
       `INSERT INTO radar_syncs (source, status, fetched, inserted, updated, cursor, message, started_at, finished_at, duration_ms)
        VALUES (?, ?, 0, 0, 0, NULL, ?, ?, ?, 10)`,
@@ -25,69 +25,69 @@ function push(source: string, status: "ok" | "error" | "skipped", message = "") 
     .run(source, status, message, nowStamp(), nowStamp());
 }
 
-function rateAlerts() {
-  return radarDb()
+async function rateAlerts() {
+  return await (await radarDb())
     .prepare("SELECT detail FROM radar_alerts WHERE kind = 'source_error_rate' ORDER BY id")
     .all() as { detail: string }[];
 }
 
-beforeEach(() => {
-  radarDb().exec("DELETE FROM radar_alert_sends; DELETE FROM radar_alerts; DELETE FROM radar_syncs;");
+beforeEach(async () => {
+  await (await radarDb()).exec("DELETE FROM radar_alert_sends; DELETE FROM radar_alerts; DELETE FROM radar_syncs;");
   for (const key of ENV_KEYS) delete process.env[key];
 });
 
-afterAll(() => {
+afterAll(async () => {
   cleanupTestDatabase(dbFile);
 });
 
 describe("aviso por taxa de falha da fonte", () => {
-  it("não avalia antes da amostra mínima", () => {
+  it("não avalia antes da amostra mínima", async () => {
     push("meta", "ok");
     push("meta", "error", "timeout");
     push("meta", "error", "timeout");
     expect(errorRateConfig()).toMatchObject({ threshold: 25, window: 10, minRuns: 4 });
-    expect(evaluateErrorRate("meta")).toBeNull();
+    expect(await evaluateErrorRate("meta")).toBeNull();
   });
 
-  it("não alerta quando a taxa fica abaixo do limite", () => {
+  it("não alerta quando a taxa fica abaixo do limite", async () => {
     for (let index = 0; index < 9; index += 1) push("meta", "ok");
     push("meta", "error", "HTTP 500");
-    const evaluation = evaluateErrorRate("meta");
+    const evaluation = await evaluateErrorRate("meta");
     expect(evaluation).toMatchObject({ runs: 10, errors: 1, triggered: false });
-    expect(recordErrorRateAlert("meta")).toBeNull();
-    expect(rateAlerts()).toHaveLength(0);
+    expect(await recordErrorRateAlert("meta")).toBeNull();
+    expect(await rateAlerts()).toHaveLength(0);
   });
 
-  it("alerta na subida acima do limite e não repete enquanto segue instável", () => {
+  it("alerta na subida acima do limite e não repete enquanto segue instável", async () => {
     for (let index = 0; index < 5; index += 1) push("meta", "ok");
-    expect(recordErrorRateAlert("meta")).toBeNull();
+    expect(await recordErrorRateAlert("meta")).toBeNull();
 
     push("meta", "error", "Timeout na Graph API");
-    expect(recordErrorRateAlert("meta")).toBeNull(); // 1/6 = 16,7% — ainda abaixo
+    expect(await recordErrorRateAlert("meta")).toBeNull(); // 1/6 = 16,7% — ainda abaixo
 
     push("meta", "error", "Timeout na Graph API");
-    const evaluation = recordErrorRateAlert("meta"); // 2/7 = 28,6% — passou do limite
+    const evaluation = await recordErrorRateAlert("meta"); // 2/7 = 28,6% — passou do limite
     expect(evaluation).toMatchObject({ runs: 7, errors: 2, triggered: true });
-    expect(rateAlerts()).toHaveLength(1);
-    expect(rateAlerts()[0].detail).toContain("Meta Ad Library falhou 2 de 7");
-    expect(rateAlerts()[0].detail).toContain("29%");
-    expect(rateAlerts()[0].detail).toContain("Timeout na Graph API");
+    expect(await rateAlerts()).toHaveLength(1);
+    expect((await rateAlerts())[0].detail).toContain("Meta Ad Library falhou 2 de 7");
+    expect((await rateAlerts())[0].detail).toContain("29%");
+    expect((await rateAlerts())[0].detail).toContain("Timeout na Graph API");
 
     push("meta", "error", "Timeout na Graph API");
-    expect(recordErrorRateAlert("meta")).toBeNull();
-    expect(rateAlerts()).toHaveLength(1);
+    expect(await recordErrorRateAlert("meta")).toBeNull();
+    expect(await rateAlerts()).toHaveLength(1);
   });
 
-  it("ignora execuções puladas na conta", () => {
+  it("ignora execuções puladas na conta", async () => {
     for (let index = 0; index < 4; index += 1) push("tiktok", "ok");
     for (let index = 0; index < 4; index += 1) push("tiktok", "skipped", "sem credencial");
-    expect(evaluateErrorRate("tiktok")).toMatchObject({ runs: 4, errors: 0, triggered: false });
+    expect(await evaluateErrorRate("tiktok")).toMatchObject({ runs: 4, errors: 0, triggered: false });
   });
 
-  it("limite 0 desliga o aviso", () => {
+  it("limite 0 desliga o aviso", async () => {
     process.env.RADAR_ERROR_RATE_THRESHOLD = "0";
     for (let index = 0; index < 4; index += 1) push("meta", "error", "boom");
-    expect(evaluateErrorRate("meta")).toBeNull();
+    expect(await evaluateErrorRate("meta")).toBeNull();
   });
 
   it("reaproveita o envio por WhatsApp do painel de alertas", async () => {
@@ -95,11 +95,11 @@ describe("aviso por taxa de falha da fonte", () => {
     for (let index = 0; index < 5; index += 1) push("meta", "ok");
     push("meta", "error", "HTTP 500");
     push("meta", "error", "HTTP 500");
-    recordErrorRateAlert("meta");
+    await recordErrorRateAlert("meta");
 
-    expect(pendingCounts().whatsapp).toBe(1);
+    expect((await pendingCounts()).whatsapp).toBe(1);
     const deliveries = await dispatchSourceAlerts();
     expect(deliveries[0]).toMatchObject({ channel: "whatsapp", sent: 1, ok: true });
-    expect(pendingCounts().whatsapp).toBe(0);
+    expect((await pendingCounts()).whatsapp).toBe(0);
   });
 });

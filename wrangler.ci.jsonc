@@ -2,7 +2,7 @@
 // Os arquivos wrangler.jsonc / freebuff.wrangler.jsonc são gerados pelo Freebuff
 // Sites e não devem ser editados: eles apontam para freebuff-sites-build/entry.js.
 {
-  "name": "projeto-kraken",
+  "name": "prisma-ia",
   "main": ".open-next/worker.js",
   "compatibility_date": "2026-10-01",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
@@ -15,8 +15,8 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "freebuff-next-db-local",
-      "database_id": "fac29d00-d4b0-4b6a-b602-9528bf5714a9"
+      "database_name": "prisma-ia-db",
+      "database_id": "5f1fde07-bc2f-47a2-96c2-63594cf9e7a6"
     }
   ],
   "r2_buckets": [

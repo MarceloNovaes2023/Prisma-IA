@@ -21,8 +21,8 @@ function refresh() {
   revalidatePath("/relatorios");
 }
 
-function addEvent(leadId: number | null, type: string, detail: string) {
-  getDb()
+async function addEvent(leadId: number | null, type: string, detail: string): Promise<void> {
+  await (await getDb())
     .prepare("INSERT INTO events (lead_id, type, detail, created_at) VALUES (?, ?, ?, ?)")
     .run(leadId, type, detail, nowStamp());
 }
@@ -43,16 +43,16 @@ export async function sendMessageAction(formData: FormData) {
   const body = String(formData.get("body") ?? "").trim();
   if (!leadId || !body) return;
 
-  const lead = getLead(leadId);
+  const lead = await getLead(leadId);
   if (!lead) return;
 
   const result = await sendWhatsAppText(lead.phone, body);
-  const db = getDb();
-  db.prepare(
+  const db = await getDb();
+  await db.prepare(
     "INSERT INTO messages (lead_id, direction, body, status, template_key, provider_id, created_at) VALUES (?, 'out', ?, ?, ?, ?, ?)",
   ).run(leadId, body, result.ok ? "delivered" : "failed", null, result.providerId ?? null, nowStamp());
-  db.prepare("UPDATE leads SET last_outbound_at = ? WHERE id = ?").run(nowStamp(), leadId);
-  addEvent(leadId, "message.out", result.ok ? "Mensagem enviada" : `Falha no envio: ${result.error}`);
+  await db.prepare("UPDATE leads SET last_outbound_at = ? WHERE id = ?").run(nowStamp(), leadId);
+  await addEvent(leadId, "message.out", result.ok ? "Mensagem enviada" : `Falha no envio: ${result.error}`);
   refresh();
 }
 
@@ -60,19 +60,19 @@ export async function moveStageAction(formData: FormData) {
   const leadId = Number(formData.get("leadId"));
   const stage = String(formData.get("stage") ?? "");
   if (!leadId || !stage) return;
-  const lead = getLead(leadId);
+  const lead = await getLead(leadId);
   if (!lead) return;
 
   const vertical = verticalBySlug(lead.vertical);
   const stageCfg = vertical?.stages.find((s) => s.key === stage);
   if (!stageCfg) return;
 
-  getDb().prepare("UPDATE leads SET stage = ? WHERE id = ?").run(stage, leadId);
-  addEvent(leadId, "lead.stage", `Etapa alterada para ${stageCfg.label}`);
+  await (await getDb()).prepare("UPDATE leads SET stage = ? WHERE id = ?").run(stage, leadId);
+  await addEvent(leadId, "lead.stage", `Etapa alterada para ${stageCfg.label}`);
 
   // ao chegar em etapa terminal, encerra follow-ups pendentes
   if (terminalStages.has(stage)) {
-    getDb().prepare("UPDATE followups SET status = 'skipped' WHERE lead_id = ? AND status = 'pending'").run(leadId);
+    await (await getDb()).prepare("UPDATE followups SET status = 'skipped' WHERE lead_id = ? AND status = 'pending'").run(leadId);
   }
   refresh();
 }
@@ -90,9 +90,9 @@ export async function createLeadAction(formData: FormData) {
     if (value) answers[question.key] = String(value);
   }
   const score = scoreLead(verticalSlug, answers);
-  const db = getDb();
+  const db = await getDb();
 
-  const existing = db
+  const existing = await db
     .prepare("SELECT id FROM leads WHERE phone = ? OR phone = ?")
     .get(phone, `+${phone}`) as { id: number } | undefined;
   if (existing) {
@@ -100,7 +100,7 @@ export async function createLeadAction(formData: FormData) {
   }
 
   const createdAt = nowStamp();
-  const result = db
+  const result = await db
     .prepare(
       `INSERT INTO leads (name, phone, email, vertical, stage, score, source, tags, value, owner, city, answers, notes, opted_in, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
@@ -135,16 +135,16 @@ export async function createLeadAction(formData: FormData) {
     veiculo: String(formData.get("veiculo") ?? "o veículo"),
   });
   const send = await sendWhatsAppText(phone, greeting);
-  db.prepare(
+  await db.prepare(
     "INSERT INTO messages (lead_id, direction, body, status, template_key, provider_id, created_at) VALUES (?, 'out', ?, ?, ?, ?, ?)",
   ).run(leadId, greeting, send.ok ? "delivered" : "failed", "abertura", send.providerId ?? null, createdAt);
-  db.prepare("UPDATE leads SET last_outbound_at = ? WHERE id = ?").run(createdAt, leadId);
-  addEvent(leadId, "lead.created", `Lead criado manualmente (${vertical.short})`);
+  await db.prepare("UPDATE leads SET last_outbound_at = ? WHERE id = ?").run(createdAt, leadId);
+  await addEvent(leadId, "lead.created", `Lead criado manualmente (${vertical.short})`);
 
   const firstStep = vertical.cadence[1];
   if (firstStep) {
     const due = new Date(Date.now() + firstStep.day * 86400000).toISOString().slice(0, 19).replace("T", " ");
-    db.prepare("INSERT INTO followups (lead_id, step, due_at, status, template) VALUES (?, ?, ?, 'pending', ?)").run(
+    await db.prepare("INSERT INTO followups (lead_id, step, due_at, status, template) VALUES (?, ?, ?, 'pending', ?)").run(
       leadId,
       1,
       due,
@@ -169,23 +169,23 @@ export async function captureLeadAction(formData: FormData) {
     if (value) answers[question.key] = String(value);
   }
   const score = scoreLead(verticalSlug, answers);
-  const db = getDb();
+  const db = await getDb();
   const createdAt = nowStamp();
 
-  const existing = db
+  const existing = await db
     .prepare("SELECT id FROM leads WHERE phone = ? OR phone = ?")
     .get(phone, `+${phone}`) as { id: number } | undefined;
   if (existing) {
-    db.prepare("UPDATE leads SET score = MAX(score, ?), answers = ? WHERE id = ?").run(
+    await db.prepare("UPDATE leads SET score = MAX(score, ?), answers = ? WHERE id = ?").run(
       score,
       JSON.stringify(answers),
       existing.id,
     );
-    addEvent(existing.id, "lead.returned", `Lead voltou pelo formulário de ${vertical.short}`);
+    await addEvent(existing.id, "lead.returned", `Lead voltou pelo formulário de ${vertical.short}`);
     redirect(`/captar/${verticalSlug}?ok=1`);
   }
 
-  const result = db
+  const result = await db
     .prepare(
       `INSERT INTO leads (name, phone, email, vertical, stage, score, source, tags, value, owner, city, answers, notes, opted_in, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
@@ -219,16 +219,16 @@ export async function captureLeadAction(formData: FormData) {
     veiculo: String(formData.get("q_veiculo") ?? "o veículo"),
   });
   const send = await sendWhatsAppText(phone, greeting);
-  db.prepare(
+  await db.prepare(
     "INSERT INTO messages (lead_id, direction, body, status, template_key, provider_id, created_at) VALUES (?, 'out', ?, ?, 'abertura', ?, ?)",
   ).run(leadId, greeting, send.ok ? "delivered" : "failed", send.providerId ?? null, createdAt);
-  db.prepare("UPDATE leads SET last_outbound_at = ? WHERE id = ?").run(createdAt, leadId);
-  addEvent(leadId, "lead.created", `Captado pelo formulário público de ${vertical.short}`);
+  await db.prepare("UPDATE leads SET last_outbound_at = ? WHERE id = ?").run(createdAt, leadId);
+  await addEvent(leadId, "lead.created", `Captado pelo formulário público de ${vertical.short}`);
 
   const firstStep = vertical.cadence[1];
   if (firstStep) {
     const due = new Date(Date.now() + firstStep.day * 86400000).toISOString().slice(0, 19).replace("T", " ");
-    db.prepare("INSERT INTO followups (lead_id, step, due_at, status, template) VALUES (?, 1, ?, 'pending', ?)").run(
+    await db.prepare("INSERT INTO followups (lead_id, step, due_at, status, template) VALUES (?, 1, ?, 'pending', ?)").run(
       leadId,
       due,
       renderTemplate(firstStep.template, {
@@ -247,23 +247,23 @@ export async function captureLeadAction(formData: FormData) {
 export async function skipFollowupAction(formData: FormData) {
   const id = Number(formData.get("followupId"));
   if (!id) return;
-  getDb().prepare("UPDATE followups SET status = 'skipped' WHERE id = ?").run(id);
+  await (await getDb()).prepare("UPDATE followups SET status = 'skipped' WHERE id = ?").run(id);
   refresh();
 }
 
 export async function sendFollowupAction(formData: FormData) {
   const id = Number(formData.get("followupId"));
   if (!id) return;
-  const db = getDb();
-  const followup = db.prepare("SELECT * FROM followups WHERE id = ?").get(id) as
+  const db = await getDb();
+  const followup = await db.prepare("SELECT * FROM followups WHERE id = ?").get(id) as
     | { id: number; lead_id: number; template: string; step: number }
     | undefined;
   if (!followup) return;
-  const lead = getLead(followup.lead_id);
+  const lead = await getLead(followup.lead_id);
   if (!lead) return;
 
   const result = await sendWhatsAppText(lead.phone, followup.template);
-  db.prepare(
+  await db.prepare(
     "INSERT INTO messages (lead_id, direction, body, status, template_key, provider_id, created_at) VALUES (?, 'out', ?, ?, ?, ?, ?)",
   ).run(
     lead.id,
@@ -273,16 +273,16 @@ export async function sendFollowupAction(formData: FormData) {
     result.providerId ?? null,
     nowStamp(),
   );
-  db.prepare("UPDATE followups SET status = 'done', sent_at = ? WHERE id = ?").run(nowStamp(), id);
-  db.prepare("UPDATE leads SET last_outbound_at = ? WHERE id = ?").run(nowStamp(), lead.id);
-  addEvent(lead.id, "followup.sent", `Follow-up ${followup.step + 1} enviado`);
+  await db.prepare("UPDATE followups SET status = 'done', sent_at = ? WHERE id = ?").run(nowStamp(), id);
+  await db.prepare("UPDATE leads SET last_outbound_at = ? WHERE id = ?").run(nowStamp(), lead.id);
+  await addEvent(lead.id, "followup.sent", `Follow-up ${followup.step + 1} enviado`);
   refresh();
 }
 
 /** Motor de cadência: dispara todos os follow-ups vencidos. */
 export async function runCadenceAction() {
-  const db = getDb();
-  const due = db
+  const db = await getDb();
+  const due = await db
     .prepare(
       `SELECT f.*, l.phone, l.name, l.vertical FROM followups f JOIN leads l ON l.id = f.lead_id
        WHERE f.status = 'pending' AND f.due_at <= datetime('now') LIMIT 40`,
@@ -300,7 +300,7 @@ export async function runCadenceAction() {
   let sent = 0;
   for (const row of due) {
     const result = await sendWhatsAppText(row.phone, row.template);
-    db.prepare(
+    await db.prepare(
       "INSERT INTO messages (lead_id, direction, body, status, template_key, provider_id, created_at) VALUES (?, 'out', ?, ?, ?, ?, ?)",
     ).run(
       row.lead_id,
@@ -310,12 +310,12 @@ export async function runCadenceAction() {
       result.providerId ?? null,
       nowStamp(),
     );
-    db.prepare("UPDATE followups SET status = 'done', sent_at = ? WHERE id = ?").run(nowStamp(), row.id);
-    db.prepare("UPDATE leads SET last_outbound_at = ? WHERE id = ?").run(nowStamp(), row.lead_id);
-    addEvent(row.lead_id, "followup.sent", `Cadência automática · etapa ${row.step + 1}`);
+    await db.prepare("UPDATE followups SET status = 'done', sent_at = ? WHERE id = ?").run(nowStamp(), row.id);
+    await db.prepare("UPDATE leads SET last_outbound_at = ? WHERE id = ?").run(nowStamp(), row.lead_id);
+    await addEvent(row.lead_id, "followup.sent", `Cadência automática · etapa ${row.step + 1}`);
     sent += 1;
   }
-  db.prepare("INSERT INTO events (lead_id, type, detail, created_at) VALUES (NULL, 'cadence.run', ?, ?)").run(
+  await db.prepare("INSERT INTO events (lead_id, type, detail, created_at) VALUES (NULL, 'cadence.run', ?, ?)").run(
     `Motor de cadência executado · ${sent} mensagens`,
     nowStamp(),
   );
@@ -331,7 +331,7 @@ export async function createBroadcastAction(formData: FormData) {
   const stage = String(formData.get("stage") ?? "");
   if (!name || !template) return;
 
-  const db = getDb();
+  const db = await getDb();
   const clauses = ["opted_in = 1"];
   const params: (string | number)[] = [];
   if (vertical) {
@@ -342,11 +342,11 @@ export async function createBroadcastAction(formData: FormData) {
     clauses.push("stage = ?");
     params.push(stage);
   }
-  const audience = db
+  const audience = await db
     .prepare(`SELECT * FROM leads WHERE ${clauses.join(" AND ")} LIMIT 200`)
     .all(...params) as { id: number; name: string; phone: string; vertical: string }[];
 
-  const info = db
+  const info = await db
     .prepare(
       "INSERT INTO broadcasts (name, vertical, stage_filter, template, total, sent, status, created_at) VALUES (?, ?, ?, ?, ?, 0, 'enviando', ?)",
     )
@@ -367,14 +367,14 @@ export async function createBroadcastAction(formData: FormData) {
       veiculo: "o veículo",
     });
     const result = await sendWhatsAppText(lead.phone, body);
-    db.prepare(
+    await db.prepare(
       "INSERT INTO messages (lead_id, direction, body, status, template_key, provider_id, created_at) VALUES (?, 'out', ?, ?, ?, ?, ?)",
     ).run(lead.id, body, result.ok ? "delivered" : "failed", "disparo", result.providerId ?? null, nowStamp());
-    db.prepare("UPDATE leads SET last_outbound_at = ? WHERE id = ?").run(nowStamp(), lead.id);
+    await db.prepare("UPDATE leads SET last_outbound_at = ? WHERE id = ?").run(nowStamp(), lead.id);
     if (result.ok) sent += 1;
   }
-  db.prepare("UPDATE broadcasts SET sent = ?, status = 'concluido' WHERE id = ?").run(sent, broadcastId);
-  addEvent(null, "broadcast.sent", `Disparo "${name}" · ${sent}/${audience.length}`);
+  await db.prepare("UPDATE broadcasts SET sent = ?, status = 'concluido' WHERE id = ?").run(sent, broadcastId);
+  await addEvent(null, "broadcast.sent", `Disparo "${name}" · ${sent}/${audience.length}`);
   void broadcastId;
   refresh();
 }
@@ -384,8 +384,8 @@ const orderFlow = ["aguardando", "producao", "enviado", "entregue"];
 export async function advanceOrderAction(formData: FormData) {
   const orderId = Number(formData.get("orderId"));
   if (!orderId) return;
-  const db = getDb();
-  const order = db.prepare("SELECT * FROM orders WHERE id = ?").get(orderId) as
+  const db = await getDb();
+  const order = await db.prepare("SELECT * FROM orders WHERE id = ?").get(orderId) as
     | { id: number; lead_id: number; status: string; total: number; cashback: number; code: string }
     | undefined;
   if (!order) return;
@@ -394,15 +394,15 @@ export async function advanceOrderAction(formData: FormData) {
   const next = orderFlow[Math.min(orderFlow.length - 1, index + 1)];
   if (next === order.status) return;
 
-  db.prepare("UPDATE orders SET status = ? WHERE id = ?").run(next, orderId);
+  await db.prepare("UPDATE orders SET status = ? WHERE id = ?").run(next, orderId);
   if (next === "entregue") {
-    db.prepare("UPDATE orders SET delivered_at = ?, cashback_status = CASE WHEN cashback > 0 THEN 'credited' ELSE 'none' END WHERE id = ?").run(
+    await db.prepare("UPDATE orders SET delivered_at = ?, cashback_status = CASE WHEN cashback > 0 THEN 'credited' ELSE 'none' END WHERE id = ?").run(
       nowStamp(),
       orderId,
     );
-    addEvent(order.lead_id, "order.delivered", `Pedido ${order.code} entregue · cashback liberado`);
+    await addEvent(order.lead_id, "order.delivered", `Pedido ${order.code} entregue · cashback liberado`);
   } else {
-    addEvent(order.lead_id, "order.status", `Pedido ${order.code} → ${next}`);
+    await addEvent(order.lead_id, "order.status", `Pedido ${order.code} → ${next}`);
   }
   refresh();
 }
@@ -410,19 +410,19 @@ export async function advanceOrderAction(formData: FormData) {
 export async function redeemCashbackAction(formData: FormData) {
   const orderId = Number(formData.get("orderId"));
   if (!orderId) return;
-  const db = getDb();
-  const order = db.prepare("SELECT * FROM orders WHERE id = ?").get(orderId) as
+  const db = await getDb();
+  const order = await db.prepare("SELECT * FROM orders WHERE id = ?").get(orderId) as
     | { id: number; lead_id: number; cashback: number; cashback_status: string; code: string }
     | undefined;
   if (!order) return;
-  db.prepare("UPDATE orders SET cashback_status = 'redeemed' WHERE id = ?").run(orderId);
-  addEvent(order.lead_id, "cashback.redeemed", `Cashback do pedido ${order.code} resgatado`);
+  await db.prepare("UPDATE orders SET cashback_status = 'redeemed' WHERE id = ?").run(orderId);
+  await addEvent(order.lead_id, "cashback.redeemed", `Cashback do pedido ${order.code} resgatado`);
   refresh();
 }
 
 export async function qualifyAction(formData: FormData) {
   const leadId = Number(formData.get("leadId"));
-  const lead = leadId ? getLead(leadId) : undefined;
+  const lead = leadId ? await getLead(leadId) : undefined;
   if (!lead) return;
   const vertical = verticalBySlug(lead.vertical);
   if (!vertical) return;
@@ -433,10 +433,10 @@ export async function qualifyAction(formData: FormData) {
     if (value) answers[question.key] = String(value);
   }
   const score = scoreLead(lead.vertical, answers);
-  getDb()
+  await (await getDb())
     .prepare("UPDATE leads SET answers = ?, score = ? WHERE id = ?")
     .run(JSON.stringify(answers), score, lead.id);
-  addEvent(lead.id, "lead.qualified", `Qualificação atualizada · score ${score}`);
+  await addEvent(lead.id, "lead.qualified", `Qualificação atualizada · score ${score}`);
   refresh();
 }
 
@@ -452,15 +452,15 @@ export async function setAiModeAction(formData: FormData) {
   const leadId = Number(formData.get("leadId"));
   const mode = String(formData.get("aiMode") ?? "copilot");
   if (!leadId || !["auto", "copilot", "off"].includes(mode)) return;
-  getDb().prepare("UPDATE leads SET ai_mode = ? WHERE id = ?").run(mode, leadId);
-  addEvent(leadId, "ai.mode", `Modo da IA definido como ${mode}`);
+  await (await getDb()).prepare("UPDATE leads SET ai_mode = ? WHERE id = ?").run(mode, leadId);
+  await addEvent(leadId, "ai.mode", `Modo da IA definido como ${mode}`);
   refresh();
 }
 
 export async function toggleAiAutoAction(formData: FormData) {
   const enabled = String(formData.get("enabled") ?? "off") === "on";
-  setAiSetting("ai_auto", enabled ? "on" : "off");
-  addEvent(null, "ai.settings", `Resposta automática ${enabled ? "ativada" : "desativada"} para toda a operação`);
+  await setAiSetting("ai_auto", enabled ? "on" : "off");
+  await addEvent(null, "ai.settings", `Resposta automática ${enabled ? "ativada" : "desativada"} para toda a operação`);
   refresh();
 }
 
@@ -473,7 +473,7 @@ export async function createChargeAction(formData: FormData) {
   const description = String(formData.get("description") ?? "Pedido");
   if (!leadId || !amount || amount <= 0) return;
 
-  const lead = getLead(leadId);
+  const lead = await getLead(leadId);
   if (!lead) return;
 
   const headerList = await headers();
@@ -498,13 +498,13 @@ export async function createChargeAction(formData: FormData) {
     `Assim que o pagamento cair, seu pedido é liberado automaticamente.`;
 
   const sent = await sendWhatsAppText(lead.phone, body);
-  getDb()
+  await (await getDb())
     .prepare(
       "INSERT INTO messages (lead_id, direction, body, status, template_key, provider_id, author, created_at) VALUES (?, 'out', ?, ?, 'pagamento', ?, 'system', ?)",
     )
     .run(leadId, body, sent.ok ? "delivered" : "failed", sent.providerId ?? null, nowStamp());
-  getDb().prepare("UPDATE leads SET last_outbound_at = ? WHERE id = ?").run(nowStamp(), leadId);
-  addEvent(leadId, "payment.created", `Cobrança ${result.payment.code} gerada (${result.provider})`);
+  await (await getDb()).prepare("UPDATE leads SET last_outbound_at = ? WHERE id = ?").run(nowStamp(), leadId);
+  await addEvent(leadId, "payment.created", `Cobrança ${result.payment.code} gerada (${result.provider})`);
 
   revalidatePath("/pagamentos");
   redirect(`/pagamentos?novo=${result.payment.code}`);
@@ -514,17 +514,17 @@ export async function confirmPaymentAction(formData: FormData) {
   const code = String(formData.get("code") ?? "");
   if (!code) return;
   const result = await confirmPayment(code, "manual");
-  addEvent(null, "payment.confirm", result.message);
+  await addEvent(null, "payment.confirm", result.message);
   refresh();
   revalidatePath(`/pagar/${code}`);
   revalidatePath("/pagamentos");
 }
 
 export async function bumpScoreFromInbound(leadId: number, text: string) {
-  const lead = getLead(leadId);
+  const lead = await getLead(leadId);
   if (!lead) return;
   const next = Math.max(0, Math.min(100, lead.score + intentBoost(text)));
   if (next === lead.score) return;
-  getDb().prepare("UPDATE leads SET score = ? WHERE id = ?").run(next, leadId);
+  await (await getDb()).prepare("UPDATE leads SET score = ? WHERE id = ?").run(next, leadId);
 }
 

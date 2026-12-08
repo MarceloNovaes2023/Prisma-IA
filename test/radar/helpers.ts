@@ -106,10 +106,10 @@ const ADS: AdSeed[] = [
  * Zera o Radar e grava um conjunto fixo de anúncios e coleções,
  * para que busca, briefing e lead tenham dados previsíveis.
  */
-export function seedRadarFixtures(): RadarFixtures {
-  const db = radarDb();
+export async function seedRadarFixtures(): Promise<RadarFixtures> {
+  const db = await radarDb();
 
-  db.exec(`
+  await db.exec(`
     DELETE FROM radar_lead_origins;
     DELETE FROM radar_campaigns;
     DELETE FROM radar_briefs;
@@ -132,7 +132,7 @@ export function seedRadarFixtures(): RadarFixtures {
   const ids = {} as Pick<RadarFixtures, "bella" | "sono" | "curso">;
   for (const ad of ADS) {
     const stamp = `${ad.start_date} 08:00:00`;
-    const result = insertAd.run(
+    const result = await insertAd.run(
       ad.external_id,
       ad.advertiser,
       ad.network,
@@ -158,23 +158,23 @@ export function seedRadarFixtures(): RadarFixtures {
 
   const atacadoName = "Ganchos de atacado";
   const atacado = Number(
-    db
+    (await db
       .prepare("INSERT INTO radar_collections (name, color, created_at) VALUES (?, '#a3f04b', '2026-10-30 09:00:00')")
-      .run(atacadoName).lastInsertRowid,
+      .run(atacadoName)).lastInsertRowid,
   );
   const ugc = Number(
-    db
+    (await db
       .prepare("INSERT INTO radar_collections (name, color, created_at) VALUES (?, '#9a86ff', '2026-10-30 09:10:00')")
-      .run("Vídeos UGC que escalaram").lastInsertRowid,
+      .run("Vídeos UGC que escalaram")).lastInsertRowid,
   );
 
   const addItem = db.prepare(
     "INSERT INTO radar_collection_items (collection_id, ad_id, created_at) VALUES (?, ?, '2026-10-30 09:20:00')",
   );
-  addItem.run(atacado, ids.bella);
-  addItem.run(ugc, ids.sono);
+  await addItem.run(atacado, ids.bella);
+  await addItem.run(ugc, ids.sono);
 
-  rebuildIndex(db);
+  await rebuildIndex(db);
 
   return { ...ids, atacado, ugc, atacadoName };
 }

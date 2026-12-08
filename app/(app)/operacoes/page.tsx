@@ -19,7 +19,7 @@ const statusLabel: Record<string, string> = {
 };
 
 export default async function OperacoesPage() {
-  const orders = getOrders();
+  const orders = await getOrders();
   const active = orders.filter((order) => order.status !== "entregue");
   const delivered = orders.filter((order) => order.status === "entregue");
   const cashbackTotal = orders.reduce((acc, order) => acc + order.cashback, 0);
@@ -154,7 +154,7 @@ export default async function OperacoesPage() {
           <h2 className="text-[12px] font-semibold">Regras de cashback ativas</h2>
           <div className="mt-2 space-y-2">
             {Object.entries(
-              getOrders()
+              (await getOrders())
                 .reduce<Record<string, number>>((acc, order) => {
                   if (order.cashback > 0) acc[order.vertical] = (acc[order.vertical] ?? 0) + order.cashback;
                   return acc;

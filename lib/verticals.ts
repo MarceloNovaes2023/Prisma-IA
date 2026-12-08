@@ -1311,6 +1311,7 @@ export function scoreLead(slug: string, answers: Record<string, string | undefin
   for (const question of vertical.qualification) {
     weight += question.weight;
     // Alfredo Soares: pergunto, não suppomo. Sem resposta, desconfio da qualidade do lead.
+    const answer = answers[question.key];
     if (!answer) {
       // Lead without full qualification gets reduced confidence
       continue;

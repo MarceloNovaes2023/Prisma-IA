@@ -56,11 +56,6 @@ CREATE INDEX IF NOT EXISTS idx_radar_country ON radar_ads(country, language);
 CREATE INDEX IF NOT EXISTS idx_radar_network ON radar_ads(network);
 CREATE INDEX IF NOT EXISTS idx_radar_active ON radar_ads(active, last_seen);
 
-CREATE VIRTUAL TABLE IF NOT EXISTS radar_ads_fts USING fts5(
-  body, headline, landing_title, advertiser, comments,
-  tokenize = 'unicode61 remove_diacritics 2'
-);
-
 CREATE TABLE IF NOT EXISTS radar_brands (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
@@ -188,13 +183,29 @@ CREATE INDEX IF NOT EXISTS idx_radar_lead_origins_collection ON radar_lead_origi
 
 let radarSchemaReady = false;
 
+// FTS5 só existe no SQLite local. Na D1 a tabela virtual não é criada e a busca
+// do Radar precisa usar o fallback LIKE (ver lib/radar/search.ts — fora do passo 1).
+const RADAR_SCHEMA_FTS = `
+CREATE VIRTUAL TABLE IF NOT EXISTS radar_ads_fts USING fts5(
+  body, headline, landing_title, advertiser, comments,
+  tokenize = 'unicode61 remove_diacritics 2'
+);
+`;
+
 export async function radarDb(): Promise<AppDb> {
   const db = await getDb();
   if (radarSchemaReady) return db;
   await db.exec(RADAR_SCHEMA);
-  const alertColumns = (await db.prepare('PRAGMA table_info(radar_alerts)').all()) as { name: string }[];
-  if (!alertColumns.some((column) => column.name === 'source')) {
-    await db.exec('ALTER TABLE radar_alerts ADD COLUMN source TEXT');
+  if (db.backend !== "d1") {
+    await db.exec(RADAR_SCHEMA_FTS);
+  }
+  // Checagem de coluna sem PRAGMA (funciona nos dois backends).
+  const alertsRow = await db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?")
+    .first("radar_alerts");
+  const ddl = String(alertsRow?.sql ?? "");
+  if (ddl && !/\bsource\b/.test(ddl)) {
+    await db.exec("ALTER TABLE radar_alerts ADD COLUMN source TEXT");
   }
   await db.prepare('CREATE INDEX IF NOT EXISTS idx_radar_alerts_source ON radar_alerts(source, created_at DESC)').run();
   const row = await db.prepare('SELECT COUNT(*) AS n FROM radar_ads').get() as { n: number } | null;
@@ -203,4 +214,38 @@ export async function radarDb(): Promise<AppDb> {
   }
   radarSchemaReady = true;
   return db;
+}
+
+export type FtsFields = {
+  body: string;
+  headline: string | null;
+  landing_title: string | null;
+  advertiser: string;
+  comments: string | null;
+};
+
+/** Indexa um anúncio no FTS local. Na D1 não há FTS5 — vira no-op. */
+export async function indexAd(
+  db: AppDb,
+  adId: number,
+  fields: FtsFields,
+): Promise<void> {
+  if (db.backend === "d1") return;
+  await db
+    .prepare(
+      "INSERT OR REPLACE INTO radar_ads_fts (rowid, body, headline, landing_title, advertiser, comments) VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .run(adId, fields.body, fields.headline, fields.landing_title, fields.advertiser, fields.comments);
+}
+
+/** Reconstrói o índice FTS a partir de radar_ads. Na D1 não há FTS5 — vira no-op. */
+export async function rebuildIndex(db: AppDb): Promise<void> {
+  if (db.backend === "d1") return;
+  await db.exec("DELETE FROM radar_ads_fts");
+  const rows = (await db
+    .prepare("SELECT id, body, headline, landing_title, advertiser FROM radar_ads")
+    .all()) as { id: number; body: string; headline: string | null; landing_title: string | null; advertiser: string }[];
+  for (const row of rows) {
+    await indexAd(db, row.id, { ...row, comments: null });
+  }
 }

@@ -25,8 +25,8 @@ const KIND_LABEL: Record<string, string> = {
 const SOURCE_ALERT_KINDS = "'source_down', 'source_ok', 'source_error_rate'";
 
 /** Alertas de fonte que ainda não foram entregues com sucesso neste canal. */
-export function pendingSourceAlerts(channel: AlertChannel, limit = 25): PendingNotice[] {
-  return radarDb()
+export async function pendingSourceAlerts(channel: AlertChannel, limit = 25): Promise<PendingNotice[]> {
+  return await (await radarDb())
     .prepare(
       `SELECT al.id, al.kind, al.detail, al.created_at
        FROM radar_alerts al
@@ -41,10 +41,10 @@ export function pendingSourceAlerts(channel: AlertChannel, limit = 25): PendingN
     .all(channel, limit) as PendingNotice[];
 }
 
-export function pendingCounts(): Record<AlertChannel, number> {
+export async function pendingCounts(): Promise<Record<AlertChannel, number>> {
   return {
-    whatsapp: pendingSourceAlerts("whatsapp", 500).length,
-    email: pendingSourceAlerts("email", 500).length,
+    whatsapp: (await pendingSourceAlerts("whatsapp", 500)).length,
+    email: (await pendingSourceAlerts("email", 500)).length,
   };
 }
 
@@ -66,8 +66,8 @@ export function emailConfigured(): boolean {
   return Boolean(process.env.RESEND_API_KEY?.trim());
 }
 
-export function lastDeliveries(limit = 6) {
-  return radarDb()
+export async function lastDeliveries(limit = 6) {
+  return await (await radarDb())
     .prepare(
       `SELECT channel, destination, status, provider_id, error, created_at
        FROM radar_alert_sends ORDER BY id DESC LIMIT ?`,
@@ -99,11 +99,11 @@ export type SourceDelivery = {
  * Histórico dos avisos de fonte já entregues: canal, destino, horário do envio
  * e a fonte que originou cada um. `source` restringe a uma fonte específica.
  */
-export function sourceDeliveries(options: { source?: string; limit?: number } = {}): SourceDelivery[] {
+export async function sourceDeliveries(options: { source?: string; limit?: number } = {}): Promise<SourceDelivery[]> {
   const limit = options.limit ?? 40;
   const bySource = options.source ? "AND al.source = ?" : "";
   const params = options.source ? [options.source, limit] : [limit];
-  return radarDb()
+  return await (await radarDb())
     .prepare(
       `SELECT s.id, s.alert_id, al.kind, al.source, al.detail, s.channel, s.destination, s.status, s.error, s.created_at
        FROM radar_alert_sends s
@@ -116,8 +116,8 @@ export function sourceDeliveries(options: { source?: string; limit?: number } = 
 }
 
 /** Fontes que já tiveram aviso entregue, com a data do último envio. */
-export function deliveredSources(): { source: string | null; deliveries: number; last_at: string }[] {
-  return radarDb()
+export async function deliveredSources(): Promise<{ source: string | null; deliveries: number; last_at: string }[]> {
+  return await (await radarDb())
     .prepare(
       `SELECT al.source AS source, COUNT(*) AS deliveries, MAX(s.created_at) AS last_at
        FROM radar_alert_sends s
@@ -139,17 +139,19 @@ function buildDigest(notices: PendingNotice[]): string {
   return lines.join("\n");
 }
 
-function buildEmail(notices: PendingNotice[], subject: string) {
-  const rows = notices
-    .map((notice) => {
+async function buildEmail(notices: PendingNotice[], subject: string) {
+  const rows = (
+    await Promise.all(
+      notices.map(async (notice) => {
       const label = KIND_LABEL[notice.kind] ?? notice.kind;
       const color = notice.kind === "source_down" ? "#f2607a" : notice.kind === "source_ok" ? "#a3f04b" : "#f5b841";
       return `<tr>
         <td style="padding:8px 0;vertical-align:top"><span style="display:inline-block;border-radius:999px;padding:2px 8px;font-size:11px;background:${color}22;color:${color}">${label}</span></td>
-        <td style="padding:8px 0 8px 12px;font-size:13px;color:#c9d4de">${escapeHtml(notice.detail)}<br><span style="font-size:11px;color:#5f6f7e">${dateTime(notice.created_at)}</span></td>
+        <td style="padding:8px 0 8px 12px;font-size:13px;color:#c9d4de">${await escapeHtml(notice.detail)}<br><span style="font-size:11px;color:#5f6f7e">${dateTime(notice.created_at)}</span></td>
       </tr>`;
-    })
-    .join("");
+      }),
+    )
+  ).join("");
 
   return {
     subject,
@@ -162,7 +164,7 @@ function buildEmail(notices: PendingNotice[], subject: string) {
   };
 }
 
-function escapeHtml(value: string): string {
+async function escapeHtml(value: string): Promise<string> {
   return value
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
@@ -179,7 +181,7 @@ async function sendEmail(to: string, notices: PendingNotice[]): Promise<SendOutc
 
   const from = process.env.RADAR_ALERT_FROM?.trim() || "PRISMA IA Radar <onboarding@resend.dev>";
   const subject = `Radar · ${notices.length} alerta(s) de fonte — ${dateTime(nowStamp())}`;
-  const body = buildEmail(notices, subject);
+  const body = await buildEmail(notices, subject);
 
   try {
     const response = await fetch("https://api.resend.com/emails", {
@@ -197,13 +199,13 @@ async function sendEmail(to: string, notices: PendingNotice[]): Promise<SendOutc
   }
 }
 
-function recordSend(
+async function recordSend(
   noticeId: number,
   channel: AlertChannel,
   destination: string,
   outcome: SendOutcome,
-): void {
-  radarDb()
+): Promise<void> {
+  await (await radarDb())
     .prepare(
       `INSERT INTO radar_alert_sends (alert_id, channel, destination, status, provider_id, error, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -220,8 +222,8 @@ function recordSend(
 }
 
 /** Evita martelar o provedor: se a última tentativa deste canal falhou há pouco, espera. */
-function recentlyFailed(channel: AlertChannel, destination: string): boolean {
-  const row = radarDb()
+async function recentlyFailed(channel: AlertChannel, destination: string): Promise<boolean> {
+  const row = await (await radarDb())
     .prepare("SELECT status, created_at FROM radar_alert_sends WHERE channel = ? AND destination = ? ORDER BY id DESC LIMIT 1")
     .get(channel, destination) as { status: string; created_at: string } | undefined;
   if (!row || row.status === "sent") return false;
@@ -243,7 +245,7 @@ export async function dispatchSourceAlerts(): Promise<DeliveryResult[]> {
 
   const results: DeliveryResult[] = [];
   for (const job of jobs) {
-    if (recentlyFailed(job.channel, job.to)) {
+    if (await recentlyFailed(job.channel, job.to)) {
       results.push({
         ok: false,
         channel: job.channel,
@@ -276,7 +278,7 @@ export async function deliverSourceAlerts(input: {
     return { ok: false, channel: input.channel, sent: 0, destination, message: "Informe o destino do envio" };
   }
 
-  const notices = pendingSourceAlerts(input.channel, input.limit ?? 25);
+  const notices = await pendingSourceAlerts(input.channel, input.limit ?? 25);
   if (notices.length === 0) {
     return {
       ok: true,
@@ -296,7 +298,7 @@ export async function deliverSourceAlerts(input: {
       : await sendEmail(destination, notices);
 
   if (!outcome.ok) {
-    recordSend(notices[0].id, input.channel, destination, outcome);
+    await recordSend(notices[0].id, input.channel, destination, outcome);
     return {
       ok: false,
       channel: input.channel,
@@ -308,7 +310,7 @@ export async function deliverSourceAlerts(input: {
   }
 
   for (const notice of notices) {
-    recordSend(notice.id, input.channel, destination, outcome);
+    await recordSend(notice.id, input.channel, destination, outcome);
   }
 
   const via = input.channel === "email" ? "e-mail" : outcome.mode === "sandbox" ? "WhatsApp (sandbox)" : "WhatsApp";

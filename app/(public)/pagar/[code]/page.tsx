@@ -15,17 +15,17 @@ export const dynamic = "force-dynamic";
 
 export default async function CheckoutPage({ params }: { params: Promise<{ code: string }> }) {
   const { code } = await params;
-  const payment = getPaymentByCode(code);
+  const payment = await getPaymentByCode(code);
   if (!payment) notFound();
 
-  const lead = getLead(payment.lead_id);
+  const lead = await getLead(payment.lead_id);
   const vertical = lead ? verticalBySlug(lead.vertical) : undefined;
   const whatsappMode = getProvider().mode;
 
   let pixCode = payment.pix_code;
   if (!pixCode) {
     pixCode = sandboxPix({ amount: payment.amount, txid: payment.code.replace(/-/g, "") });
-    getDb().prepare("UPDATE payments SET pix_code = ? WHERE id = ?").run(pixCode, payment.id);
+    await (await getDb()).prepare("UPDATE payments SET pix_code = ? WHERE id = ?").run(pixCode, payment.id);
   }
 
   const paid = payment.status === "paid";

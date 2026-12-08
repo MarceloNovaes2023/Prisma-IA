@@ -89,19 +89,19 @@ function buildChecklist(
 }
 
 /** Transforma um briefing salvo em campanha com orçamento, público e checklist. */
-export function createCampaignFromBrief(input: {
+export async function createCampaignFromBrief(input: {
   briefId: number;
   budget: number;
   days: number;
   audience: string;
-}): number | null {
-  const db = radarDb();
-  const brief = db
+}): Promise<number | null> {
+  const db = await radarDb();
+  const brief = await db
     .prepare("SELECT id, ad_id, collection_id, title FROM radar_briefs WHERE id = ?")
     .get(input.briefId) as { id: number; ad_id: number; collection_id: number | null; title: string } | undefined;
   if (!brief) return null;
 
-  const ad = getAd(brief.ad_id);
+  const ad = await getAd(brief.ad_id);
   if (!ad) return null;
 
   const budget = Math.max(0, Math.round(input.budget * 100) / 100);
@@ -110,7 +110,7 @@ export function createCampaignFromBrief(input: {
   const name = `Campanha · ${brief.title.replace(/^Briefing · /, "")}`;
   const checklist = buildChecklist(ad, { budget, days, audience, collectionId: brief.collection_id });
 
-  const result = db
+  const result = await db
     .prepare(
       `INSERT INTO radar_campaigns (brief_id, ad_id, collection_id, name, budget, days, audience, checklist, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -120,8 +120,8 @@ export function createCampaignFromBrief(input: {
   return Number(result.lastInsertRowid);
 }
 
-export function listCampaigns(): Campaign[] {
-  const rows = radarDb()
+export async function listCampaigns(): Promise<Campaign[]> {
+  const rows = await (await radarDb())
     .prepare(
       `SELECT c.*, a.advertiser, a.headline, b.title AS brief_title
        FROM radar_campaigns c
@@ -134,21 +134,21 @@ export function listCampaigns(): Campaign[] {
 }
 
 /** Briefings deste anúncio que já viraram campanha. */
-export function campaignsForAd(adId: number): { id: number; brief_id: number }[] {
-  return radarDb()
+export async function campaignsForAd(adId: number): Promise<{ id: number; brief_id: number }[]> {
+  return await (await radarDb())
     .prepare("SELECT id, brief_id FROM radar_campaigns WHERE ad_id = ? ORDER BY id DESC")
     .all(adId) as { id: number; brief_id: number }[];
 }
 
 /** Marca ou desmarca um item do checklist de execução. */
-export function toggleCampaignItem(campaignId: number, key: string): void {
-  const db = radarDb();
-  const row = db.prepare("SELECT checklist FROM radar_campaigns WHERE id = ?").get(campaignId) as
+export async function toggleCampaignItem(campaignId: number, key: string): Promise<void> {
+  const db = await radarDb();
+  const row = await db.prepare("SELECT checklist FROM radar_campaigns WHERE id = ?").get(campaignId) as
     | { checklist: string }
     | undefined;
   if (!row) return;
   const next = parseChecklist(row.checklist).map((item) =>
     item.key === key ? { ...item, done: !item.done } : item,
   );
-  db.prepare("UPDATE radar_campaigns SET checklist = ? WHERE id = ?").run(JSON.stringify(next), campaignId);
+  await db.prepare("UPDATE radar_campaigns SET checklist = ? WHERE id = ?").run(JSON.stringify(next), campaignId);
 }

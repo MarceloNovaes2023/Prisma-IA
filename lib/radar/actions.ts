@@ -35,14 +35,14 @@ function refresh() {
 export async function trackBrandAction(formData: FormData) {
   const name = String(formData.get("name") ?? "").trim();
   if (!name) return;
-  addBrand(name, String(formData.get("domain") ?? ""), String(formData.get("note") ?? ""));
+  await addBrand(name, String(formData.get("domain") ?? ""), String(formData.get("note") ?? ""));
   refresh();
   redirect("/radar/marcas?ok=marca");
 }
 
 export async function untrackBrandAction(formData: FormData) {
   const id = Number(formData.get("id"));
-  if (Number.isFinite(id) && id > 0) removeBrand(id);
+  if (Number.isFinite(id) && id > 0) await removeBrand(id);
   refresh();
   redirect("/radar/marcas?ok=removida");
 }
@@ -51,7 +51,7 @@ export async function createCollectionAction(formData: FormData) {
   const name = String(formData.get("name") ?? "").trim();
   if (!name) return;
   const color = String(formData.get("color") ?? "#a3f04b");
-  createCollection(name, color);
+  await createCollection(name, color);
   refresh();
   redirect("/radar/colecoes?ok=colecao");
 }
@@ -60,7 +60,7 @@ export async function addToCollectionAction(formData: FormData) {
   const collectionId = Number(formData.get("collectionId"));
   const adId = Number(formData.get("adId"));
   if (Number.isFinite(collectionId) && collectionId > 0 && Number.isFinite(adId) && adId > 0) {
-    addToCollection(collectionId, adId);
+    await addToCollection(collectionId, adId);
   }
   refresh();
   revalidatePath(`/radar/anuncio/${adId}`);
@@ -70,14 +70,14 @@ export async function addToCollectionAction(formData: FormData) {
 export async function removeFromCollectionAction(formData: FormData) {
   const collectionId = Number(formData.get("collectionId"));
   const adId = Number(formData.get("adId"));
-  if (Number.isFinite(collectionId) && Number.isFinite(adId)) removeFromCollection(collectionId, adId);
+  if (Number.isFinite(collectionId) && Number.isFinite(adId)) await removeFromCollection(collectionId, adId);
   refresh();
   revalidatePath(`/radar/anuncio/${adId}`);
   redirect(String(formData.get("back") ?? "/radar/colecoes"));
 }
 
 export async function markAlertsReadAction() {
-  markAlertsRead();
+  await markAlertsRead();
   refresh();
   redirect("/radar/alertas");
 }
@@ -85,14 +85,14 @@ export async function markAlertsReadAction() {
 export async function saveSearchAction(formData: FormData) {
   const name = String(formData.get("name") ?? "").trim();
   const query = String(formData.get("query") ?? "").trim();
-  if (name && query) saveSearch(name, query);
+  if (name && query) await saveSearch(name, query);
   refresh();
   redirect("/radar?salvo=1");
 }
 
 export async function deleteSavedAction(formData: FormData) {
   const id = Number(formData.get("id"));
-  if (Number.isFinite(id)) deleteSaved(id);
+  if (Number.isFinite(id)) await deleteSaved(id);
   refresh();
   redirect("/radar");
 }
@@ -129,7 +129,7 @@ export async function saveBriefAction(formData: FormData) {
   const collectionId = Number(formData.get("collectionId") ?? 0) || null;
   if (!Number.isFinite(adId) || adId <= 0 || !text.trim()) return;
 
-  saveBrief({
+  await saveBrief({
     adId,
     collectionId,
     text,
@@ -167,7 +167,7 @@ export async function createCampaignFromBriefAction(formData: FormData) {
   const budget = Number(String(formData.get("budget") ?? "0").replace(",", "."));
   const days = Number(formData.get("days"));
 
-  const id = createCampaignFromBrief({
+  const id = await createCampaignFromBrief({
     briefId,
     budget: Number.isFinite(budget) ? budget : 0,
     days: Number.isFinite(days) && days > 0 ? days : 7,
@@ -184,7 +184,7 @@ export async function toggleCampaignItemAction(formData: FormData) {
   const campaignId = Number(formData.get("campaignId"));
   const key = String(formData.get("key") ?? "");
   if (!Number.isFinite(campaignId) || campaignId <= 0 || !key) return;
-  toggleCampaignItem(campaignId, key);
+  await toggleCampaignItem(campaignId, key);
   revalidatePath("/radar/campanhas");
 }
 
@@ -196,7 +196,7 @@ export async function createLeadFromBoardAction(formData: FormData) {
     redirect("/radar/colecoes?erro=dados-invalidos");
   }
 
-  const result = createLeadFromBoard({
+  const result = await createLeadFromBoard({
     adId,
     collectionId,
     name: String(formData.get("name") ?? ""),
@@ -217,7 +217,7 @@ export type BriefState = Brief & { adId: number; error?: string };
 export async function generateBriefAction(_state: BriefState | null, formData: FormData): Promise<BriefState | null> {
   const adId = Number(formData.get("adId"));
   if (!Number.isFinite(adId)) return null;
-  const ad = getAd(adId);
+  const ad = await getAd(adId);
   if (!ad) return null;
   const brief = await createBrief(ad);
   return { ...brief, adId };

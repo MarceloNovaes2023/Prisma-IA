@@ -45,7 +45,7 @@ export async function GET(request: NextRequest) {
   };
 
   try {
-    const result = searchAds(filters);
+    const result = await searchAds(filters);
     return NextResponse.json(
       {
         total: result.total,

@@ -41,12 +41,12 @@ async function search(pathname: string, headers: Record<string, string> = {}): P
   };
 }
 
-beforeAll(() => {
-  fixtures = seedRadarFixtures();
+beforeAll(async () => {
+  fixtures = await seedRadarFixtures();
   clearRadarKeys();
 });
 
-afterAll(() => {
+afterAll(async () => {
   cleanupTestDatabase(dbFile);
 });
 

@@ -38,7 +38,7 @@ export default async function InboxPage({
   const query = (params.q ?? "").toLowerCase().trim();
   const verticalFilter = params.vertical ?? "";
 
-  const conversations = listConversations().filter((conversation) => {
+  const conversations = (await listConversations()).filter((conversation) => {
     if (verticalFilter && conversation.lead.vertical !== verticalFilter) return false;
     if (!query) return true;
     return (
@@ -49,10 +49,10 @@ export default async function InboxPage({
   });
 
   const selectedId = Number(params.lead) || conversations[0]?.lead.id;
-  const lead = selectedId ? getLead(selectedId) : undefined;
-  const messages = lead ? getMessages(lead.id) : [];
-  const followups = lead ? getFollowups(lead.id) : [];
-  const orders = lead ? getOrders(lead.id) : [];
+  const lead = selectedId ? await getLead(selectedId) : undefined;
+  const messages = lead ? await getMessages(lead.id) : [];
+  const followups = lead ? await getFollowups(lead.id) : [];
+  const orders = lead ? await getOrders(lead.id) : [];
   const vertical = lead ? verticalBySlug(lead.vertical) : undefined;
   const answers = lead ? (JSON.parse(lead.answers || "{}") as Record<string, string>) : {};
   const band = lead ? scoreBand(lead.score) : undefined;
@@ -172,5 +172,230 @@ export default async function InboxPage({
                 <div className="flex items-center gap-1.5">
                   <p className="truncate text-[13px] font-medium">{lead.name}</p>
                   {band && (
-                    <>\n                      <Badge tone={band.tone}>{band.label}</Badge>\n                      {band.action && (\n                        <div className="ml-2 text-[10px] text-dim whitespace-break-all" title={band.action}>\n                          {band.action.substring(0, 50)}{band.action.length > 50 ? "..." : ""}\n                        </div>\n                      )}\n                      {band.followupDays !== undefined && (\n                        <div className="ml-2 text-[10px] text-dim">FN {band.followupDays}d</div>\n                      )}\n                    </>\n                  )}\n                </div>\n                <p className=\"text-[10.5px] text-dim\">\n                  {formatPhone(lead.phone)} · {vertical?.short} · {lead.source}\n                </p>\n              </div>\n              <div className="ml-auto flex items-center gap-1.5">\n                <AiModeSelect leadId={lead.id} mode={lead.ai_mode ?? "copilot"} />\n                <StageSelect\n                  leadId={lead.id}\n                  stage={lead.stage}\n                  options={vertical?.stages.map((stage) => ({ key: stage.key, label: stage.label })) ?? []}\n                />\n              </div>\n            </div>\n\n            <ScrollToBottom className="scroll-area min-h-0 flex-1 space-y-1 bg-[#0a1016] px-3 py-3">\n              {messages.map((message, index) => {\n                const previous = messages[index - 1];\n                const showDay =\n                  !previous ||\n                  parseStamp(previous.created_at).toDateString() !== parseStamp(message.created_at).toDateString();\n                return (\n                  <div key={message.id}>\n                    {showDay && (\n                      <div className=\"my-2 flex justify-center\">\n                        <span className=\"rounded-full bg-[#141d26] px-2 py-0.5 text-[10px] text-dim\">\n                          {dayLabel(message.created_at)}\n                        </span>\n                      </div>\n                    )}\n                    <div className={`flex ${message.direction === "out" ? "justify-end" : "justify-start"}`,}>\n                      <div\n                        className={`max-w-[78%] rounded-xl px-2.5 py-1.5 text-[12px] leading-relaxed ${message.direction === "out" ? "rounded-br-sm bg-[#1d3520] text-[#e8ffd8]" : "rounded-bl-sm bg-[#141d26] text-fg"}`,}\n                      >\n                        <p className="whitespace-pre-wrap">{message.body}</p>\n                        <div className="mt-0.5 flex items-center justify-end gap-1 text-[9.5px] text-white/35">\n                          {message.author === "ai" && (\n                            <span className="inline-flex items-center gap-0.5 text-lime/70">\n                              <Sparkles size={8} /> IA\n                            </span>\n                          )}\n                          {message.template_key && message.author !== "ai" && (\n                            <span className="inline-flex items-center gap-0.5">\n                              <Sparkles size={8} /> {message.template_key}\n                            </span>\n                          )}\n                          <span>{clockTime(message.created_at)}</span>\n                          {message.direction === "out" && (\n                            <span className={message.status === "failed" ? "text-rose" : "text-lime/60"}>\n                              {message.status === "failed" ? "falhou" : "✓✓"}\n                            </span>\n                          )}\n                        </div>\n                      </div>\n                    </div>\n                  </div>\n                );\n              })}\n              {messages.length === 0 && (\n                <p className="py-10 text-center text-[12px] text-dim">Nenhuma mensagem ainda.</p>\n              )}\n            </ScrollToBottom>\n\n            <Composer leadId={lead.id} suggestions={suggestions} aiMode={lead.ai_mode ?? "copilot"} />\n          </Card>\n        ) : (\n          <Card className="grid place-items-center text-[12.5px] text-dim">Selecione uma conversa</Card>\n        )}\n\n        {/* painel do lead */}\n        <div className="scroll-area min-h-0 space-y-3 overflow-y-auto pr-0.5">\n          {lead && vertical && (\n            <>\n              <Card>\n                <div className="flex items-center justify-between">\n                  <p className=\"text-[11px] font-semibold uppercase tracking-wider text-dim\">Qualificação</p>\n                  <Badge tone={band?.tone ?? "neutral"}>score {lead.score}</Badge>\n                </div>\n                <form action={qualifyAction} className="mt-2.5 space-y-2.5">\n                  <input type=\"hidden\" name=\"leadId\" value={lead.id} />\n                  {vertical.qualification.map((question) => (\n                    <div key={question.key}>\n                      <label className=\"label mb-1\">{question.label}</label>\n                      <select name={`q_${question.key}`} defaultValue={answers[question.key] ?? ""} className=\"select\">\n                        <option value=\"\">Não perguntado</option>\n                        {question.options.map((option) => (\n                          <option key={option.label} value={option.label}>\n                            {option.label}\n                          </option>\n                        ))}\n                      </select>\n                    </div>\n                  ))}\n                  <button className=\"btn w-full\" type=\"submit\">\n                    Recalcular score\n                  </button>\n                </form>\n              </Card>\n\n              <Card>\n                <p className=\"text-[11px] font-semibold uppercase tracking-wider text-dim\">Ficha do lead</p>\n                <dl className=\"mt-2 space-y-1.5 text-[11.5px]\">\n                  <div className=\"flex justify-between gap-2\">\n                    <dt className=\"text-dim\">Valor potencial</dt>\n                    <dd className=\"tabular-nums\">{brl(lead.value)}</dd>\n                  </div>\n                  <div className=\"flex justify-between gap-2\">\n                    <dt className=\"text-dim\">Responsável</dt>\n                    <dd>{lead.owner}</dd>\n                  </div>\n                  <div className=\"flex justify-between gap-2\">\n                    <dt className=\"text-dim\">Origem</dt>\n                    <dd className=\"truncate text-right\">{lead.source}</dd>\n                  </div>\n                  <div className=\"flex justify-between gap-2\">\n                    <dt className=\"text-dim\">Cidade</dt>\n                    <dd>{lead.city ?? "—"}</dd>\n                  </div>\n                  <div className=\"flex justify-between gap-2\">\n                    <dt className=\"text-dim\">Entrou em</dt>\n                    <dd>{dayLabel(lead.created_at)}</dd>\n                  </div>\n                  <div className=\"flex justify-between gap-2\">\n                    <dt className=\"text-dim\">Último contato</dt>\n                    <dd>{relativeTime(lead.last_inbound_at ?? lead.last_outbound_at)}</dd>\n                  </div>\n                </dl>\n                <div className=\"mt-2.5 flex flex-wrap gap-1\">\n                  <span className=\"chip\">\n                    <Tag size={10} /> {vertical.short}\n                  </span>\n                  <span className=\"chip\">\n                    <UserRound size={10} /> opt-in\n                  </span>\n                </div>\n              </Card>\n\n              <Card padded={false}>\n                <div className="flex items-center justify-between px-4 py-2.5">\n                  <p className=\"text-[11px] font-semibold uppercase tracking-wider text-dim\">Cadência</p>\n                  <span className=\"text-[10.5px] text-dim\">{followups.filter((f) => f.status === "pending").length} pendentes</span>\n                </div>\n                <div className=\"border-t border-line-soft\">\n                  {followups.slice(0, 4).map((followup) => {\n                    const step = vertical.cadence[followup.step];\n                    return (\n                      <div key={followup.id} className="border-b border-line-soft px-4 py-2 last:border-0">\n                        <div className="flex items-center gap-1.5">\n                          <span className=\"text-[11.5px] font-medium\">\n                            {step?.label ?? `Etapa ${followup.step + 1}`}\n                          </span>\n                          <Badge tone={followup.status === "pending" ? "amber" : "neutral"}>\n                            {followup.status === "pending" ? `D+${step?.day ?? "?"}` : followup.status}\n                          </Badge>\n                        </div>\n                        <p className="mt-1 line-clamp-2 text-[10.5px] text-dim">{followup.template}</p>\n                        {followup.status === "pending" && (\n                          <div className="mt-1.5 flex gap-1.5">\n                            <form action={sendFollowupAction}>\n                              <input type=\"hidden\" name=\"followupId\" value={followup.id} />\n                              <button className=\"btn h-6 px-2 text-[10.5px]\" type=\"submit\">\n                                <Send size={10} /> Enviar\n                              </button>\n                            </form>\n                            <form action={skipFollowupAction}>\n                              <input type=\"hidden\" name=\"followupId\" value={followup.id} />\n                              <button className=\"btn btn-ghost h-6 px-2 text-[10.5px]\" type=\"submit\">\n                                <SkipForward size={10} /> Pular\n                              </button>\n                            </form>\n                          </div>\n                        )\n                      </div>\n                    );\n                  })}\n                  {followups.length === 0 && (\n                    <p className="px-4 py-4 text-center text-[11px] text-dim">Nenhum follow-up agendado.</p>\n                  )}\n                </div>\n              </Card>\n\n              {orders.length > 0 && (\n                <Card padded={false}>\n                  <div className="px-4 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-dim">\n                    Pedidos\n                  </div>\n                  <div className=\"border-t border-line-soft\">\n                    {orders.map((order) => (\n                      <Link\n                        key={order.id}\n                        href=\"/operacoes\"\n                        className=\"flex items-center justify-between border-b border-line-soft px-4 py-2 text-[11.5px] last:border-0 hover:bg-[#101923]\"\n                      >\n                        <div>\n                          <p className=\"font-medium\">{order.code}</p>\n                          <p className=\"text-[10px] text-dim\">{brl(order.total)}</p>\n                        </div>\n                        <div className="flex items-center gap-1.5">\n                          <Badge tone={order.status === "entregue" ? "lime" : order.status === "enviado" ? "cyan" : "amber"}>\n                            {order.status}\n                          </Badge>\n                          <ExternalLink size={11} className=\"text-dim\" />\n                        </div>\n                      </Link>\n                    ))\n                  </div>\n                </Card>\n              )}\n            </>\n          </div>\n        </div>\n      </div>\n    </div>\n  );
+                    <>
+                      <Badge tone={band.tone}>{band.label}</Badge>
+                      {band.action && (
+                        <div className="ml-2 text-[10px] text-dim whitespace-break-all" title={band.action}>
+                          {band.action.substring(0, 50)}{band.action.length > 50 ? "..." : ""}
+                        </div>
+                      )}
+                      {band.followupDays !== undefined && (
+                        <div className="ml-2 text-[10px] text-dim">FN {band.followupDays}d</div>
+                      )}
+                    </>
+                  )}
+                </div>
+                <p className="text-[10.5px] text-dim">
+                  {formatPhone(lead.phone)} · {vertical?.short} · {lead.source}
+                </p>
+              </div>
+              <div className="ml-auto flex items-center gap-1.5">
+                <AiModeSelect leadId={lead.id} mode={lead.ai_mode ?? "copilot"} />
+                <StageSelect
+                  leadId={lead.id}
+                  stage={lead.stage}
+                  options={vertical?.stages.map((stage) => ({ key: stage.key, label: stage.label })) ?? []}
+                />
+              </div>
+            </div>
+
+            <ScrollToBottom className="scroll-area min-h-0 flex-1 space-y-1 bg-[#0a1016] px-3 py-3">
+              {messages.map((message, index) => {
+                const previous = messages[index - 1];
+                const showDay =
+                  !previous ||
+                  parseStamp(previous.created_at).toDateString() !== parseStamp(message.created_at).toDateString();
+                return (
+                  <div key={message.id}>
+                    {showDay && (
+                      <div className="my-2 flex justify-center">
+                        <span className="rounded-full bg-[#141d26] px-2 py-0.5 text-[10px] text-dim">
+                          {dayLabel(message.created_at)}
+                        </span>
+                      </div>
+                    )}
+                    <div className={`flex ${message.direction === "out" ? "justify-end" : "justify-start"}`}>
+                      <div
+                        className={`max-w-[78%] rounded-xl px-2.5 py-1.5 text-[12px] leading-relaxed ${message.direction === "out" ? "rounded-br-sm bg-[#1d3520] text-[#e8ffd8]" : "rounded-bl-sm bg-[#141d26] text-fg"}`}
+                      >
+                        <p className="whitespace-pre-wrap">{message.body}</p>
+                        <div className="mt-0.5 flex items-center justify-end gap-1 text-[9.5px] text-white/35">
+                          {message.author === "ai" && (
+                            <span className="inline-flex items-center gap-0.5 text-lime/70">
+                              <Sparkles size={8} /> IA
+                            </span>
+                          )}
+                          {message.template_key && message.author !== "ai" && (
+                            <span className="inline-flex items-center gap-0.5">
+                              <Sparkles size={8} /> {message.template_key}
+                            </span>
+                          )}
+                          <span>{clockTime(message.created_at)}</span>
+                          {message.direction === "out" && (
+                            <span className={message.status === "failed" ? "text-rose" : "text-lime/60"}>
+                              {message.status === "failed" ? "falhou" : "✓✓"}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+              {messages.length === 0 && (
+                <p className="py-10 text-center text-[12px] text-dim">Nenhuma mensagem ainda.</p>
+              )}
+            </ScrollToBottom>
+
+            <Composer leadId={lead.id} suggestions={suggestions} aiMode={lead.ai_mode ?? "copilot"} />
+          </Card>
+        ) : (
+          <Card className="grid place-items-center text-[12.5px] text-dim">Selecione uma conversa</Card>
+        )}
+
+        {/* painel do lead */}
+        <div className="scroll-area min-h-0 space-y-3 overflow-y-auto pr-0.5">
+          {lead && vertical && (
+            <>
+              <Card>
+                <div className="flex items-center justify-between">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-dim">Qualificação</p>
+                  <Badge tone={band?.tone ?? "neutral"}>score {lead.score}</Badge>
+                </div>
+                <form action={qualifyAction} className="mt-2.5 space-y-2.5">
+                  <input type="hidden" name="leadId" value={lead.id} />
+                  {vertical.qualification.map((question) => (
+                    <div key={question.key}>
+                      <label className="label mb-1">{question.label}</label>
+                      <select name={`q_${question.key}`} defaultValue={answers[question.key] ?? ""} className="select">
+                        <option value="">Não perguntado</option>
+                        {question.options.map((option) => (
+                          <option key={option.label} value={option.label}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ))}
+                  <button className="btn w-full" type="submit">
+                    Recalcular score
+                  </button>
+                </form>
+              </Card>
+
+              <Card>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-dim">Ficha do lead</p>
+                <dl className="mt-2 space-y-1.5 text-[11.5px]">
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-dim">Valor potencial</dt>
+                    <dd className="tabular-nums">{brl(lead.value)}</dd>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-dim">Responsável</dt>
+                    <dd>{lead.owner}</dd>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-dim">Origem</dt>
+                    <dd className="truncate text-right">{lead.source}</dd>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-dim">Cidade</dt>
+                    <dd>{lead.city ?? "—"}</dd>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-dim">Entrou em</dt>
+                    <dd>{dayLabel(lead.created_at)}</dd>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-dim">Último contato</dt>
+                    <dd>{relativeTime(lead.last_inbound_at ?? lead.last_outbound_at)}</dd>
+                  </div>
+                </dl>
+                <div className="mt-2.5 flex flex-wrap gap-1">
+                  <span className="chip">
+                    <Tag size={10} /> {vertical.short}
+                  </span>
+                  <span className="chip">
+                    <UserRound size={10} /> opt-in
+                  </span>
+                </div>
+              </Card>
+
+              <Card padded={false}>
+                <div className="flex items-center justify-between px-4 py-2.5">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-dim">Cadência</p>
+                  <span className="text-[10.5px] text-dim">{followups.filter((f) => f.status === "pending").length} pendentes</span>
+                </div>
+                <div className="border-t border-line-soft">
+                  {followups.slice(0, 4).map((followup) => {
+                    const step = vertical.cadence[followup.step];
+                    return (
+                      <div key={followup.id} className="border-b border-line-soft px-4 py-2 last:border-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[11.5px] font-medium">
+                            {step?.label ?? `Etapa ${followup.step + 1}`}
+                          </span>
+                          <Badge tone={followup.status === "pending" ? "amber" : "neutral"}>
+                            {followup.status === "pending" ? `D+${step?.day ?? "?"}` : followup.status}
+                          </Badge>
+                        </div>
+                        <p className="mt-1 line-clamp-2 text-[10.5px] text-dim">{followup.template}</p>
+                        {followup.status === "pending" && (
+                          <div className="mt-1.5 flex gap-1.5">
+                            <form action={sendFollowupAction}>
+                              <input type="hidden" name="followupId" value={followup.id} />
+                              <button className="btn h-6 px-2 text-[10.5px]" type="submit">
+                                <Send size={10} /> Enviar
+                              </button>
+                            </form>
+                            <form action={skipFollowupAction}>
+                              <input type="hidden" name="followupId" value={followup.id} />
+                              <button className="btn btn-ghost h-6 px-2 text-[10.5px]" type="submit">
+                                <SkipForward size={10} /> Pular
+                              </button>
+                            </form>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                  {followups.length === 0 && (
+                    <p className="px-4 py-4 text-center text-[11px] text-dim">Nenhum follow-up agendado.</p>
+                  )}
+                </div>
+              </Card>
+
+              {orders.length > 0 && (
+                <Card padded={false}>
+                  <div className="px-4 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-dim">
+                    Pedidos
+                  </div>
+                  <div className="border-t border-line-soft">
+                    {orders.map((order) => (
+                      <Link
+                        key={order.id}
+                        href="/operacoes"
+                        className="flex items-center justify-between border-b border-line-soft px-4 py-2 text-[11.5px] last:border-0 hover:bg-[#101923]"
+                      >
+                        <div>
+                          <p className="font-medium">{order.code}</p>
+                          <p className="text-[10px] text-dim">{brl(order.total)}</p>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <Badge tone={order.status === "entregue" ? "lime" : order.status === "enviado" ? "cyan" : "amber"}>
+                            {order.status}
+                          </Badge>
+                          <ExternalLink size={11} className="text-dim" />
+                        </div>
+                      </Link>
+                    ))}
+                  </div>
+                </Card>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
 }

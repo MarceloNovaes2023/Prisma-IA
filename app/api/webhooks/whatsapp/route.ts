@@ -73,12 +73,12 @@ export async function POST(request: Request) {
         { primeiro_nome: message.name?.split(" ")[0] ?? "" },
       );
       const sent = await sendWhatsAppText(message.from, greeting);
-      const db = getDb();
+      const db = await getDb();
       const stamp = nowStamp();
-      db.prepare(
+      await db.prepare(
         "INSERT INTO messages (lead_id, direction, body, status, template_key, provider_id, author, created_at) VALUES (?, 'out', ?, ?, 'abertura', ?, 'system', ?)",
       ).run(result.leadId, greeting, sent.ok ? "delivered" : "failed", sent.providerId ?? null, stamp);
-      db.prepare("UPDATE leads SET last_outbound_at = ? WHERE id = ?").run(stamp, result.leadId);
+      await db.prepare("UPDATE leads SET last_outbound_at = ? WHERE id = ?").run(stamp, result.leadId);
     }
   }
 

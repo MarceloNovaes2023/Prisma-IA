@@ -20,8 +20,8 @@ async function save(body: unknown, headers: Record<string, string> = {}) {
   return { status: response.status, payload: (await response.json()) as BriefPayload };
 }
 
-function briefsFor(adId: number) {
-  return getDb()
+async function briefsFor(adId: number) {
+  return await (await getDb())
     .prepare("SELECT id, ad_id, collection_id, title, text, model, simulated FROM radar_briefs WHERE ad_id = ? ORDER BY id ASC")
     .all(adId) as {
     id: number;
@@ -34,12 +34,12 @@ function briefsFor(adId: number) {
   }[];
 }
 
-beforeAll(() => {
-  fixtures = seedRadarFixtures();
+beforeAll(async () => {
+  fixtures = await seedRadarFixtures();
   clearRadarKeys();
 });
 
-afterAll(() => {
+afterAll(async () => {
   cleanupTestDatabase(dbFile);
 });
 
@@ -57,7 +57,7 @@ describe("POST /api/radar/brief", () => {
     expect(payload.ad).toBe(`/radar/anuncio/${fixtures.bella}`);
     expect(typeof payload.briefId).toBe("number");
 
-    const [row] = briefsFor(fixtures.bella);
+    const [row] = await briefsFor(fixtures.bella);
     expect(row).toMatchObject({
       id: payload.briefId,
       ad_id: fixtures.bella,
@@ -74,7 +74,7 @@ describe("POST /api/radar/brief", () => {
 
     expect(status).toBe(201);
 
-    const rows = briefsFor(fixtures.sono);
+    const rows = await briefsFor(fixtures.sono);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ collection_id: null, model: "local", simulated: 0 });
   });

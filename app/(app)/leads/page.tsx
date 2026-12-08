@@ -15,7 +15,7 @@ export default async function LeadsPage({
   searchParams: Promise<{ q?: string; vertical?: string; stage?: string; owner?: string; score?: string }>;
 }) {
   const params = await searchParams;
-  const leads = listLeads({
+  const leads = await listLeads({
     q: params.q,
     vertical: params.vertical,
     stage: params.stage,
@@ -74,7 +74,7 @@ export default async function LeadsPage({
           <button type="submit" className="btn h-8">
             <Filter size={12} /> Filtrar
           </button>
-        </div>
+        </form>
         <div className="ml-auto flex items-center gap-3 text-[11.5px] text-dim">
           <span>
             {leads.length} leads · <span className="text-fg">{brl(totalValue, true)}</span>
