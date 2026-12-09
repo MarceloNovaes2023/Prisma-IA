@@ -98,8 +98,12 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
-          SCHEMA_JSON=$(node scripts/extract-app-schema.cjs)
-          SCHEMA=$(node -e "process.stdout.write(JSON.parse(${SCHEMA_JSON}))")
+          # O schema sai do script como JSON (string entre aspas, com \n).
+          # Não expandir essa string dentro de aspas duplas no shell:
+          # o shell tira as aspas e o JSON.parse recebe CREATE TABLE...
+          # sem aspas e quebra com "Unexpected token 'C'". Passar por
+          # stdin evita o problema.
+          SCHEMA=$(node scripts/extract-app-schema.cjs | node -e "let s=''; process.stdin.on('data', c => s += c).on('end', () => process.stdout.write(JSON.parse(s)));")
 
           # D1 atualiza o schema com CREATE IF NOT EXISTS / CREATE INDEX IF NOT EXISTS,
           # então rodar idempotentemente não quebra nada. Só falha de fato se o binding/account
