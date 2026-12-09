@@ -116,7 +116,7 @@ jobs:
           # então rodar idempotentemente não quebra nada. Só falha de fato se o binding/account
           # não existir ou a token não tiver escopo D1: onde não conseguimos aplicar, o deploy
           # Workers em si simplesmente não subiria de qualquer jeito, então este passo é um early fail.
-          npx wrangler d1 execute --remote DB --file /tmp/prisma-schema.sql -y
+          npx wrangler d1 execute --config wrangler.ci.jsonc --remote DB --file /tmp/prisma-schema.sql -y
 
       - name: Publicar no Cloudflare
         env:
