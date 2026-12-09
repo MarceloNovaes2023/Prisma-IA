@@ -105,11 +105,18 @@ jobs:
           # stdin evita o problema.
           SCHEMA=$(node scripts/extract-app-schema.cjs | node -e "let s=''; process.stdin.on('data', c => s += c).on('end', () => process.stdout.write(JSON.parse(s)));")
 
+          # O wrangler 4.x NÃO tem a opção --stdin no `d1 execute`
+          # (só --command ou --file). Passar o schema por --stdin faz o
+          # comando falhar com "You must provide either --command or --file".
+          # Por isso gravamos o schema num arquivo .sql e usamos --file.
+          printf '%s' "$SCHEMA" > /tmp/prisma-schema.sql
+          grep -q "CREATE TABLE" /tmp/prisma-schema.sql
+
           # D1 atualiza o schema com CREATE IF NOT EXISTS / CREATE INDEX IF NOT EXISTS,
           # então rodar idempotentemente não quebra nada. Só falha de fato se o binding/account
           # não existir ou a token não tiver escopo D1: onde não conseguimos aplicar, o deploy
           # Workers em si simplesmente não subiria de qualquer jeito, então este passo é um early fail.
-          echo "$SCHEMA" | npx wrangler d1 execute --remote DB --stdin
+          npx wrangler d1 execute --remote DB --file /tmp/prisma-schema.sql -y
 
       - name: Publicar no Cloudflare
         env:
