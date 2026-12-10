@@ -1,6 +1,7 @@
-// Config usada pelo build/deploy remoto (GitHub Actions) via `wrangler.deploy`.
-// Os arquivos wrangler.jsonc / freebuff.wrangler.jsonc são gerados pelo Freebuff
-// Sites e não devem ser editados: eles apontam para freebuff-sites-build/entry.js.
+// Config usada pelo build/deploy remoto (GitHub Actions) via `wrangler deploy`.
+// É a config da Prisma IA: worker "prisma-ia", banco D1 "prisma-ia-db" e
+// buckets R2 "prisma-ia-cache" (cache do Next) e "prisma-ia-files" (arquivos).
+// O arquivo wrangler.jsonc (raiz) é o espelho local desta config.
 {
   "name": "prisma-ia",
   "main": ".open-next/worker.js",
@@ -22,11 +23,11 @@
   "r2_buckets": [
     {
       "binding": "NEXT_INC_CACHE_R2_BUCKET",
-      "bucket_name": "freebuff-next-cache-local"
+      "bucket_name": "prisma-ia-cache"
     },
     {
       "binding": "FILES",
-      "bucket_name": "freebuff-next-files-local"
+      "bucket_name": "prisma-ia-files"
     }
   ],
   "durable_objects": {
@@ -37,7 +38,7 @@
   },
   "migrations": [
     {
-      "tag": "kraken-v1",
+      "tag": "prisma-ia-v1",
       "new_sqlite_classes": ["DOQueueHandler", "DOShardedTagCache"]
     }
   ]
