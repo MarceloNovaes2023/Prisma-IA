@@ -1,12 +1,13 @@
-export function brl(value: number, compact = false): string {
+export function brl(value: number | null | undefined, compact = false): string {
+  const v = value ?? 0;
   if (compact) {
-    if (Math.abs(value) >= 1_000_000) return `R$ ${(value / 1_000_000).toFixed(1).replace(".", ",")} mi`;
-    if (Math.abs(value) >= 1_000) return `R$ ${Math.round(value / 1_000)} mil`;
+    if (Math.abs(v) >= 1_000_000) return `R$ ${(v / 1_000_000).toFixed(1).replace(".", ",")} mi`;
+    if (Math.abs(v) >= 1_000) return `R$ ${Math.round(v / 1_000)} mil`;
   }
-  return value.toLocaleString("pt-BR", {
+  return v.toLocaleString("pt-BR", {
     style: "currency",
     currency: "BRL",
-    maximumFractionDigits: value % 1 === 0 ? 0 : 2,
+    maximumFractionDigits: v % 1 === 0 ? 0 : 2,
   });
 }
 
@@ -14,8 +15,8 @@ export function pct(value: number, digits = 0): string {
   return `${value.toFixed(digits).replace(".", ",")}%`;
 }
 
-export function num(value: number): string {
-  return value.toLocaleString("pt-BR");
+export function num(value: number | null | undefined): string {
+  return (value ?? 0).toLocaleString("pt-BR");
 }
 
 export function initials(name: string): string {

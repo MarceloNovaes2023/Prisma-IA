@@ -129,11 +129,11 @@ export async function getOverview(): Promise<Overview> {
   }>(db,
     `SELECT
       COUNT(*) AS leads,
-      SUM(CASE WHEN created_at >= datetime('now','-7 days') THEN 1 ELSE 0 END) AS leadsNew7d,
-      SUM(CASE WHEN score >= 75 THEN 1 ELSE 0 END) AS qualified,
-      SUM(CASE WHEN stage NOT IN ('fechado','perdido','entregue','vendido','ativo','onboarding','recompra','retorno') THEN COALESCE(value,0) ELSE 0 END) AS pipeline,
-      SUM(CASE WHEN stage IN ('fechado','entregue','vendido','ativo','onboarding','recompra','retorno') THEN COALESCE(value,0) ELSE 0 END) AS wonRevenue,
-      AVG(score) AS avgScore
+      COALESCE(SUM(CASE WHEN created_at >= datetime('now','-7 days') THEN 1 ELSE 0 END),0) AS leadsNew7d,
+      COALESCE(SUM(CASE WHEN score >= 75 THEN 1 ELSE 0 END),0) AS qualified,
+      COALESCE(SUM(CASE WHEN stage NOT IN ('fechado','perdido','entregue','vendido','ativo','onboarding','recompra','retorno') THEN COALESCE(value,0) ELSE 0 END),0) AS pipeline,
+      COALESCE(SUM(CASE WHEN stage IN ('fechado','entregue','vendido','ativo','onboarding','recompra','retorno') THEN COALESCE(value,0) ELSE 0 END),0) AS wonRevenue,
+      COALESCE(AVG(score),0) AS avgScore
      FROM leads`)) ?? { leads: 0, leadsNew7d: 0, qualified: 0, pipeline: 0, wonRevenue: 0, avgScore: 0 };
 
   const activeConversations = (await one<{ n: number }>(db,
