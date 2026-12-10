@@ -9,7 +9,7 @@ import { getDb } from "./db";
 import { nowStamp } from "./format";
 import { getLead, getFollowups } from "./queries";
 import { renderTemplate, scoreLead, verticalBySlug } from "./verticals";
-import { intentBoost, normalizePhone, sendWhatsAppText } from "./whatsapp";
+import { intentBoost, normalizePhone, sendFollowupMessage, sendWhatsAppText } from "./whatsapp";
 
 function refresh() {
   revalidatePath("/");
@@ -124,17 +124,20 @@ export async function createLeadAction(formData: FormData) {
   const leadId = Number(result.lastInsertRowid);
 
   // primeira mensagem da cadência, já personalizada
+  const ownerFirstName = String(formData.get("owner") ?? "Ana Paula").split(" ")[0];
   const greeting = renderTemplate(vertical.greeting, {
     primeiro_nome: name.split(" ")[0],
     nome: name,
-    vendedor: String(formData.get("owner") ?? "Ana Paula").split(" ")[0],
+    vendedor: ownerFirstName,
     empresa: "PRISMA IA",
     bairro: String(formData.get("bairro") ?? "seu bairro"),
     peca: String(formData.get("peca") ?? "nossa peça"),
     procedimento: String(formData.get("procedimento") ?? "o procedimento"),
     veiculo: String(formData.get("veiculo") ?? "o veículo"),
   });
-  const send = await sendWhatsAppText(phone, greeting);
+  // Abertura vai por template (o lead pode nunca ter falado com o número,
+  // então não há janela de 24h); com fallback para texto dentro da janela.
+  const send = await sendFollowupMessage(phone, greeting, name.split(" ")[0], ownerFirstName);
   await db.prepare(
     "INSERT INTO messages (lead_id, direction, body, status, template_key, provider_id, created_at) VALUES (?, 'out', ?, ?, ?, ?, ?)",
   ).run(leadId, greeting, send.ok ? "delivered" : "failed", "abertura", send.providerId ?? null, createdAt);
@@ -218,7 +221,7 @@ export async function captureLeadAction(formData: FormData) {
     procedimento: answers[vertical.qualification[0].key] ?? "o procedimento",
     veiculo: String(formData.get("q_veiculo") ?? "o veículo"),
   });
-  const send = await sendWhatsAppText(phone, greeting);
+  const send = await sendFollowupMessage(phone, greeting, name.split(" ")[0], "Time de atendimento");
   await db.prepare(
     "INSERT INTO messages (lead_id, direction, body, status, template_key, provider_id, created_at) VALUES (?, 'out', ?, ?, 'abertura', ?, ?)",
   ).run(leadId, greeting, send.ok ? "delivered" : "failed", send.providerId ?? null, createdAt);
@@ -262,7 +265,7 @@ export async function sendFollowupAction(formData: FormData) {
   const lead = await getLead(followup.lead_id);
   if (!lead) return;
 
-  const result = await sendWhatsAppText(lead.phone, followup.template);
+  const result = await sendFollowupMessage(lead.phone, followup.template, lead.name.split(" ")[0], lead.owner);
   await db.prepare(
     "INSERT INTO messages (lead_id, direction, body, status, template_key, provider_id, created_at) VALUES (?, 'out', ?, ?, ?, ?, ?)",
   ).run(
@@ -284,7 +287,7 @@ export async function runCadenceAction() {
   const db = await getDb();
   const due = await db
     .prepare(
-      `SELECT f.*, l.phone, l.name, l.vertical FROM followups f JOIN leads l ON l.id = f.lead_id
+      `SELECT f.*, l.phone, l.name, l.vertical, l.owner FROM followups f JOIN leads l ON l.id = f.lead_id
        WHERE f.status = 'pending' AND f.due_at <= datetime('now') LIMIT 40`,
     )
     .all() as {
@@ -295,11 +298,12 @@ export async function runCadenceAction() {
     phone: string;
     name: string;
     vertical: string;
+    owner: string | null;
   }[];
 
   let sent = 0;
   for (const row of due) {
-    const result = await sendWhatsAppText(row.phone, row.template);
+    const result = await sendFollowupMessage(row.phone, row.template, row.name.split(" ")[0], row.owner);
     await db.prepare(
       "INSERT INTO messages (lead_id, direction, body, status, template_key, provider_id, created_at) VALUES (?, 'out', ?, ?, ?, ?, ?)",
     ).run(

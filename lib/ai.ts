@@ -2,7 +2,7 @@ import { getDb } from "./db";
 import { nowStamp } from "./format";
 import { sendWhatsAppText } from "./whatsapp";
 import { verticalBySlug, type Vertical } from "./verticals";
-import { buildContextBlock, buildSystemPrompt, shouldEscalate } from "./ai-persona";
+import { buildContextBlock, buildSystemPrompt, shouldEscalate, UNIVERSAL_OBJECTIONS } from "./ai-persona";
 
 export type AiConfig = {
   configured: boolean;
@@ -12,7 +12,7 @@ export type AiConfig = {
   key?: string;
 };
 
-/** Qualquer endpoint compatível com OpenAI serve: Z.ai, Freebuff, OpenAI, Groq… */
+/** Qualquer endpoint compatível com OpenAI serve: Z.ai, OpenAI, Groq… */
 export function getAiConfig(): AiConfig {
   const key =
     process.env.AI_API_KEY?.trim() ||
@@ -22,12 +22,12 @@ export function getAiConfig(): AiConfig {
 
   const isZai = Boolean(process.env.ZAI_API_KEY?.trim());
   const baseUrl =
-    process.env.AI_API_BASE?.trim() || (isZai ? "https://api.z.ai/api/paas/v4" : "https://freebuff.com/api/v1/paid");
-  const model = process.env.AI_MODEL?.trim() || (isZai ? "glm-4-flash" : "glm-4-flash");
+    process.env.AI_API_BASE?.trim() || (isZai ? "https://api.z.ai/api/paas/v4" : "https://api.openai.com/v1");
+  const model = process.env.AI_MODEL?.trim() || (isZai ? "glm-4-flash" : "gpt-4o-mini");
 
   return {
     configured: Boolean(key),
-    provider: isZai ? "Z.ai" : process.env.AI_API_KEY ? "Compatível OpenAI" : "Freebuff",
+    provider: isZai ? "Z.ai" : key ? "Compatível OpenAI" : "Simulador local",
     model,
     baseUrl,
     key,
@@ -107,6 +107,10 @@ function simulatedDraft(
   if (/onde|endere[çc]o|localiza/.test(text)) {
     return `${first}, te passo o endereço certinho e o melhor horário para você ser atendido sem espera. Prefere manhã ou tarde?`;
   }
+  // Fechamento: sinais de compra sem inventar dados (link oficial sai do painel).
+  if (/\b(fecho|fechar|quero fechar|manda o link|me passa o link|quero comprar|vou fechar)\b/.test(text)) {
+    return `${first}, perfeito! Vou chamar o time agora para concluir com você e te mandar o link oficial de pagamento. Fica de olho aqui no chat.`;
+  }
 
   const objection = vertical.playbook.objections.find((item) => {
     const head = item.q.toLowerCase().split(" ").slice(0, 2).join(" ");
@@ -114,6 +118,14 @@ function simulatedDraft(
   });
   if (objection) {
     return `${first}, ${objection.a.charAt(0).toLowerCase()}${objection.a.slice(1)}`;
+  }
+  // objeções universais: valem para todos os nichos (preço, pensar,
+  // confiança, concorrência, sem dinheiro, decidir a dois, prazo)
+  const universal = UNIVERSAL_OBJECTIONS.find((item) =>
+    item.keys.some((key) => text.includes(key)),
+  );
+  if (universal) {
+    return `${first}, ${universal.a.charAt(0).toLowerCase()}${universal.a.slice(1)}`;
   }
   return `Oi ${first}, tudo bem? Para eu te ajudar de verdade e não te empurrar nada: o que você precisa resolver primeiro? Assim eu já te mostro a opção que faz sentido para o seu momento (${stageLabel.toLowerCase()}).`;
 }

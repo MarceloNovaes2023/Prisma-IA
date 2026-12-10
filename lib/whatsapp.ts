@@ -86,6 +86,114 @@ export async function sendWhatsAppText(to: string, body: string): Promise<SendRe
   }
 }
 
+/* ------------------------- Templates (Meta) ------------------------- */
+
+/**
+ * Nome do template de follow-up aprovado na Meta.
+ * Configurável por WHATSAPP_TEMPLATE_FOLLOWUP; padrão "prisma_followup".
+ * O template é da categoria Utility, idioma pt_BR, e tem 3 parâmetros:
+ *   {{1}} primeiro nome do lead · {{2}} vendedor ("Ana, da PRISMA IA")
+ *   {{3}} mensagem de follow-up renderizada (texto da cadência).
+ */
+export function getFollowupTemplateName(): string {
+  return process.env.WHATSAPP_TEMPLATE_FOLLOWUP?.trim() || "prisma_followup";
+}
+
+export async function sendWhatsAppTemplate(
+  to: string,
+  parameters: string[],
+  templateName: string = getFollowupTemplateName(),
+  language = "pt_BR",
+): Promise<SendResult> {
+  const provider = getProvider();
+
+  if (provider.mode === "sandbox") {
+    // Nenhuma mensagem sai da máquina: o envio é registrado e marcado como entregue.
+    return { ok: true, mode: "sandbox", providerId: `sandbox_${Date.now().toString(36)}` };
+  }
+
+  try {
+    const response = await fetch(
+      `https://graph.facebook.com/${GRAPH_VERSION}/${provider.phoneNumberId}/messages`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${provider.token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          messaging_product: "whatsapp",
+          recipient_type: "individual",
+          to: normalizePhone(to),
+          type: "template",
+          template: {
+            name: templateName,
+            language: { code: language },
+            components: [
+              {
+                type: "body",
+                parameters: parameters.map((text) => ({ type: "text", text })),
+              },
+            ],
+          },
+        }),
+      },
+    );
+    const data = (await response.json()) as {
+      messages?: { id: string }[];
+      error?: { message?: string };
+    };
+    if (!response.ok) {
+      return {
+        ok: false,
+        mode: "cloud",
+        error: data?.error?.message ?? `Cloud API respondeu ${response.status}`,
+      };
+    }
+    return { ok: true, mode: "cloud", providerId: data?.messages?.[0]?.id };
+  } catch (error) {
+    return { ok: false, mode: "cloud", error: (error as Error).message };
+  }
+}
+
+/** Rótulo do remetente usado no parâmetro {{2}} do template de follow-up. */
+export function followupSenderLabel(owner?: string | null): string {
+  const first = (owner ?? "").trim().split(" ")[0] ?? "";
+  if (!first || first.toLowerCase() === "fila") return "Time de atendimento, da PRISMA IA";
+  return `${first}, da PRISMA IA`;
+}
+
+/**
+ * Envio de follow-up/cadência e de abertura.
+ * Tenta primeiro o template aprovado — único jeito de falar com o lead fora
+ * da janela de 24h. Se o template falhar (ex.: ainda não criado/aprovado na
+ * Meta), cai para texto livre, que funciona dentro da janela de 24h.
+ * Antes do template existir, o comportamento é idêntico ao de hoje.
+ */
+export async function sendFollowupMessage(
+  to: string,
+  body: string,
+  firstName: string,
+  owner?: string | null,
+): Promise<SendResult> {
+  const template = await sendWhatsAppTemplate(to, [
+    firstName,
+    followupSenderLabel(owner),
+    // O corpo do template na Meta tem limite de 1024 caracteres já com os
+    // parâmetros substituídos; o texto da cadência é curto, mas corta aqui
+    // para nunca estourar o limite por causa do enquadramento.
+    body.slice(0, 700),
+  ]);
+  if (template.ok) return template;
+  const text = await sendWhatsAppText(to, body);
+  if (text.ok) return text;
+  return {
+    ok: false,
+    mode: text.mode,
+    error: `template: ${template.error ?? "falhou"}; texto: ${text.error ?? "falhou"}`,
+  };
+}
+
 export type InboundMessage = {
   from: string;
   name?: string;
