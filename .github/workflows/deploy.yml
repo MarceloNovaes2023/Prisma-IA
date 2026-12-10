@@ -118,29 +118,49 @@ jobs:
           # Workers em si simplesmente não subiria de qualquer jeito, então este passo é um early fail.
           npx wrangler d1 execute --config wrangler.ci.jsonc --remote DB --file /tmp/prisma-schema.sql -y
 
-      - name: Criar buckets R2 (se não existirem)
-        # O wrangler falha ao publicar quando um bucket R2 do wrangler.ci.jsonc
-        # não existe na conta (deploy #7 falhou assim, erro 10085, com os
-        # nomes antigos de bucket do outro projeto). Os buckets agora têm nomes
-        # são criados aqui, antes de publicar — sem ação manual na Cloudflare.
-        # Se o bucket já existir, o wrangler devolve "already exists" e o
-        # passo segue normalmente. O token já tem R2:Edit.
+      - name: Criar KV namespace (se não existir)
+        # O cache incremental do OpenNext agora usa KV, não R2 (o deploy #8
+        # falhou porque o R2 não está habilitado na conta — erro 10042 — e
+        # o Marcelo não quer habilitar nada pago. KV faz parte do plano
+        # gratuito do Workers e o token já tem Workers KV Storage: Edit.
+        # O passo procura um namespace chamado "prisma-ia-cache"; se não
+        # existir, cria. Depois injeta o ID dele no wrangler.ci.jsonc, no
+        # lugar do marcador __PRISMA_KV_NAMESPACE_ID__, antes de publicar.
+        # Rodar de novo com o namespace já existente só reutiliza o ID.
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
-          for BUCKET in prisma-ia-cache prisma-ia-files; do
-            if npx wrangler r2 bucket create "$BUCKET" > "/tmp/r2-$BUCKET.log" 2>&1; then
-              echo "OK: bucket $BUCKET criado"
-            elif grep -qi "already exists" "/tmp/r2-$BUCKET.log"; then
-              echo "OK: bucket $BUCKET já existe"
-            else
-              echo "::error::Falha ao criar o bucket R2 $BUCKET (ver log acima)"
-              cat "/tmp/r2-$BUCKET.log"
+          KV_TITLE="prisma-ia-cache"
+          export KV_TITLE
+
+          # Procura o namespace na conta (a lista sai como JSON).
+          LIST_JSON=$(npx wrangler kv namespace list)
+          KV_ID=$(printf '%s' "$LIST_JSON" | node -e "let s='';process.stdin.on('data',c=>s+=c).on('end',()=>{const a=JSON.parse(s);const n=a.find(x=>x.title===process.env.KV_TITLE);if(n)process.stdout.write(n.id);});")
+
+          if [ -z "$KV_ID" ]; then
+            echo "KV namespace $KV_TITLE não existe — criando..."
+            CREATE_OUT=$(npx wrangler kv namespace create "$KV_TITLE" --binding NEXT_INC_CACHE_KV 2>&1)
+            echo "$CREATE_OUT"
+            # O wrangler imprime o ID como: { binding = "NEXT_INC_CACHE_KV", id = "abc..." }
+            KV_ID=$(printf '%s' "$CREATE_OUT" | grep -oE 'id[[:space:]]*=[[:space:]]*"[0-9a-f]{32}"' | head -n 1 | grep -oE '[0-9a-f]{32}' || true)
+            if [ -z "$KV_ID" ]; then
+              KV_ID=$(printf '%s' "$CREATE_OUT" | grep -oE '"id"[[:space:]]*:[[:space:]]*"[0-9a-f]{32}"' | head -n 1 | grep -oE '[0-9a-f]{32}' || true)
+            fi
+            if [ -z "$KV_ID" ]; then
+              echo "::error::Não consegui ler o ID do KV namespace criado (ver log acima)"
               exit 1
             fi
-          done
+            echo "OK: KV namespace $KV_TITLE criado"
+          else
+            echo "OK: KV namespace $KV_TITLE já existe"
+          fi
+
+          # Injeta o ID no wrangler.ci.jsonc. O arquivo tem comentários (//),
+          # então não dá para usar JSON.parse — troca o marcador por texto.
+          node -e "const fs=require('fs');const f='wrangler.ci.jsonc';let t=fs.readFileSync(f,'utf8');const p='__PRISMA_KV_NAMESPACE_ID__';if(!t.includes(p)){console.error('::error::Marcador do KV não encontrado em wrangler.ci.jsonc');process.exit(1);}fs.writeFileSync(f,t.replaceAll(p,process.argv[1]));console.log('OK: ID do KV injetado em wrangler.ci.jsonc');" "$KV_ID"
+          grep -n "kv_namespaces" -A 4 wrangler.ci.jsonc
 
       - name: Publicar no Cloudflare
         env:
