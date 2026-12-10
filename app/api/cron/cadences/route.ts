@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { nowStamp } from "@/lib/format";
-import { sendWhatsAppText } from "@/lib/whatsapp";
+import { sendFollowupMessage } from "@/lib/whatsapp";
 
 export const dynamic = "force-dynamic";
 
@@ -14,17 +14,17 @@ async function run(request: Request) {
   const db = await getDb();
   const due = await db
     .prepare(
-      `SELECT f.id, f.lead_id, f.step, f.template, l.phone
+      `SELECT f.id, f.lead_id, f.step, f.template, l.phone, l.name, l.owner
        FROM followups f JOIN leads l ON l.id = f.lead_id
        WHERE f.status = 'pending' AND f.due_at <= datetime('now')
          AND l.stage NOT IN ('fechado','perdido','entregue','vendido','ativo','onboarding','recompra','retorno')
        ORDER BY f.due_at ASC LIMIT 40`,
     )
-    .all() as { id: number; lead_id: number; step: number; template: string; phone: string }[];
+    .all() as { id: number; lead_id: number; step: number; template: string; phone: string; name: string; owner: string | null }[];
 
   let sent = 0;
   for (const row of due) {
-    const result = await sendWhatsAppText(row.phone, row.template);
+    const result = await sendFollowupMessage(row.phone, row.template, row.name.split(" ")[0], row.owner);
     if (result.ok) sent += 1;
     await db.prepare(
       "INSERT INTO messages (lead_id, direction, body, status, template_key, provider_id, created_at) VALUES (?, 'out', ?, ?, ?, ?, ?)",
