@@ -1,0 +1,46 @@
+name: Cron de cadências (15 min)
+
+# Dispara o motor de cadência do Worker a cada 15 minutos.
+# Por que GitHub Actions e não trigger de cron do wrangler: o Worker publicado
+# é o build do OpenNext, cujo entrypoint só exporta `fetch` (não há handler
+# `scheduled`) — um `triggers.crons` no wrangler.ci.jsonc dispararia um evento
+# que ninguém atende. Chamar a rota HTTP existente é o caminho que funciona
+# sem mexer no build e sem custo.
+# Requer o secret de repositório CRON_SECRET, com o MESMO valor do secret
+# CRON_SECRET do Worker prisma-ia na Cloudflare. Sem ele, o workflow falha
+# sem expor nada. A rota /api/cron/cadences aceita GET e POST; sem CRON_SECRET
+# no Worker ela é aberta — por isso o secret é obrigatório dos dois lados.
+# Notas: o GitHub pode atrasar alguns minutos o disparo, e pausa workflows
+# agendados após 60 dias sem atividade no repositório — qualquer push reativa.
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+jobs:
+  cadences:
+    name: Rodar cadências
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Disparar /api/cron/cadences
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          CRON_URL: https://prisma-ia.novaesmoda.workers.dev/api/cron/cadences
+        run: |
+          set -euo pipefail
+          if [ -z "${CRON_SECRET}" ]; then
+            echo "::error::Falta o secret CRON_SECRET no repositório (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+          HTTP=$(curl -sS -o /tmp/cadences.json -w "%{http_code}" -X POST "$CRON_URL" \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            -H "Content-Type: application/json" \
+            --max-time 60)
+          echo "HTTP ${HTTP}"
+          cat /tmp/cadences.json
+          if [ "$HTTP" != "200" ]; then
+            echo "::error::Cron de cadências respondeu HTTP ${HTTP}"
+            exit 1
+          fi
