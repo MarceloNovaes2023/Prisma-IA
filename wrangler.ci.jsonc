@@ -1,6 +1,10 @@
 // Config usada pelo build/deploy remoto (GitHub Actions) via `wrangler deploy`.
 // É a config da Prisma IA: worker "prisma-ia", banco D1 "prisma-ia-db" e
-// buckets R2 "prisma-ia-cache" (cache do Next) e "prisma-ia-files" (arquivos).
+// cache incremental no KV (namespace "prisma-ia-cache", binding
+// NEXT_INC_CACHE_KV). NÃO usa R2: o deploy não precisa de bucket nem de
+// habilitar o R2 na conta. O ID do namespace é preenchido pelo passo
+// "Criar KV namespace" do deploy.yml antes de publicar — o valor abaixo é
+// só um marcador, nunca vai para o ar.
 // O arquivo wrangler.jsonc (raiz) é o espelho local desta config.
 {
   "name": "prisma-ia",
@@ -20,14 +24,10 @@
       "database_id": "5f1fde07-bc2f-47a2-96c2-63594cf9e7a6"
     }
   ],
-  "r2_buckets": [
+  "kv_namespaces": [
     {
-      "binding": "NEXT_INC_CACHE_R2_BUCKET",
-      "bucket_name": "prisma-ia-cache"
-    },
-    {
-      "binding": "FILES",
-      "bucket_name": "prisma-ia-files"
+      "binding": "NEXT_INC_CACHE_KV",
+      "id": "__PRISMA_KV_NAMESPACE_ID__"
     }
   ],
   "durable_objects": {

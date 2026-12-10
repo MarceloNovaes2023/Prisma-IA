@@ -1,7 +1,9 @@
 // Config local da Prisma IA — espelho de wrangler.ci.jsonc (usada pelo deploy).
 // Antes este arquivo era a config local do outro projeto (nomes e banco
 // diferentes) e apontava para um entry.js gerado por ele.
-// Agora aponta para o mesmo worker, banco D1 e buckets R2 da Prisma.
+// Agora aponta para o mesmo worker, banco D1 e cache KV da Prisma.
+// O ID do namespace KV abaixo é só um marcador: o ID de verdade é
+// preenchido pelo deploy no GitHub Actions antes de publicar.
 {
   "name": "prisma-ia",
   "main": ".open-next/worker.js",
@@ -24,14 +26,10 @@
       "database_id": "5f1fde07-bc2f-47a2-96c2-63594cf9e7a6"
     }
   ],
-  "r2_buckets": [
+  "kv_namespaces": [
     {
-      "binding": "NEXT_INC_CACHE_R2_BUCKET",
-      "bucket_name": "prisma-ia-cache"
-    },
-    {
-      "binding": "FILES",
-      "bucket_name": "prisma-ia-files"
+      "binding": "NEXT_INC_CACHE_KV",
+      "id": "__PRISMA_KV_NAMESPACE_ID__"
     }
   ],
   "durable_objects": {
