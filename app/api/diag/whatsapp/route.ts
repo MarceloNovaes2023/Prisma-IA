@@ -39,16 +39,17 @@ export async function GET(request: Request) {
   }
 
   const result: Record<string, unknown> = {};
-  result.numero = await graph(
-    `${phoneNumberId}?fields=display_phone_number,verified_name,status,platform_type,quality_rating,messaging_limit_tier,code_verification_status,name_status,is_official_business_account,throughput,account_mode`,
-    token,
-  );
-  result.conta_mensagens = await graph(
-    `${WABA_ID}?fields=name,account_review_status,ownership_type,timezone_id,message_template_namespace,webhook_configuration`,
-    token,
-  );
+  if (url.searchParams.get("sync") === "1") {
+    result.sync_historico = await graph(`${phoneNumberId}/smb_app_data`, token, {
+      method: "POST",
+      body: JSON.stringify({ messaging_product: "whatsapp", sync_type: "history" }),
+    });
+    result.sync_contatos = await graph(`${phoneNumberId}/smb_app_data`, token, {
+      method: "POST",
+      body: JSON.stringify({ messaging_product: "whatsapp", sync_type: "smb_app_state_sync" }),
+    });
+  }
   result.inscricao = await graph(`${WABA_ID}/subscribed_apps`, token);
-  result.templates = await graph(`${WABA_ID}/message_templates?fields=name,status,category&limit=10`, token);
   if (url.searchParams.get("enviar") === "1") {
     result.envio_teste = await graph(`${phoneNumberId}/messages`, token, {
       method: "POST",
