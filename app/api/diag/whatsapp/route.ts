@@ -39,16 +39,17 @@ export async function GET(request: Request) {
   }
 
   const result: Record<string, unknown> = {};
-  if (url.searchParams.get("sync") === "1") {
-    result.sync_historico = await graph(`${phoneNumberId}/smb_app_data`, token, {
+  const pin = url.searchParams.get("pin");
+  if (pin && /^\d{6}$/.test(pin)) {
+    result.registro = await graph(`${phoneNumberId}/register`, token, {
       method: "POST",
-      body: JSON.stringify({ messaging_product: "whatsapp", sync_type: "history" }),
-    });
-    result.sync_contatos = await graph(`${phoneNumberId}/smb_app_data`, token, {
-      method: "POST",
-      body: JSON.stringify({ messaging_product: "whatsapp", sync_type: "smb_app_state_sync" }),
+      body: JSON.stringify({ messaging_product: "whatsapp", pin }),
     });
   }
+  result.numero = await graph(
+    `${phoneNumberId}?fields=display_phone_number,status,platform_type,code_verification_status,quality_rating`,
+    token,
+  );
   result.inscricao = await graph(`${WABA_ID}/subscribed_apps`, token);
   if (url.searchParams.get("enviar") === "1") {
     result.envio_teste = await graph(`${phoneNumberId}/messages`, token, {
