@@ -32,6 +32,12 @@ export async function GET(request: Request) {
   const url = new URL(request.url);
   if (url.searchParams.get("k") !== KEY) return new NextResponse("unauthorized", { status: 401 });
 
+  const pin = url.searchParams.get("pin");
+  if (!pin) {
+    const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Teste de registro</title></head><body style="font-family:sans-serif;padding:24px"><h2>Teste de registro do número</h2><p>Digite seu PIN de 6 dígitos:</p><form method="get"><input type="hidden" name="k" value="${KEY}"><input name="pin" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" style="font-size:24px;padding:12px;width:180px" autocomplete="off"><br><br><button type="submit" style="font-size:20px;padding:12px 28px">Registrar</button></form></body></html>`;
+    return new NextResponse(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+  }
+
   const token = process.env.WHATSAPP_TOKEN?.trim();
   const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim();
   if (!token || !phoneNumberId) {
@@ -39,12 +45,13 @@ export async function GET(request: Request) {
   }
 
   const result: Record<string, unknown> = {};
-  const pin = url.searchParams.get("pin");
-  if (pin && /^\d{6}$/.test(pin)) {
+  if (/^\d{6}$/.test(pin)) {
     result.registro = await graph(`${phoneNumberId}/register`, token, {
       method: "POST",
       body: JSON.stringify({ messaging_product: "whatsapp", pin }),
     });
+  } else {
+    result.registro = "PIN precisa ter 6 dígitos";
   }
   result.numero = await graph(
     `${phoneNumberId}?fields=display_phone_number,status,platform_type,code_verification_status,quality_rating`,
