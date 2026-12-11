@@ -39,15 +39,22 @@ export async function GET(request: Request) {
   }
 
   const result: Record<string, unknown> = {};
-  result.numero = await graph(`${phoneNumberId}?fields=display_phone_number,verified_name,status,platform_type`, token);
-  result.inscricao_antes = await graph(`${WABA_ID}/subscribed_apps`, token);
-  result.inscrever = await graph(`${WABA_ID}/subscribed_apps`, token, { method: "POST" });
-  result.inscricao_depois = await graph(`${WABA_ID}/subscribed_apps`, token);
+  result.numero = await graph(
+    `${phoneNumberId}?fields=display_phone_number,verified_name,status,platform_type,quality_rating,messaging_limit_tier,code_verification_status,name_status,is_official_business_account,throughput,account_mode`,
+    token,
+  );
+  result.conta_mensagens = await graph(
+    `${WABA_ID}?fields=name,account_review_status,ownership_type,timezone_id,message_template_namespace,webhook_configuration`,
+    token,
+  );
+  result.inscricao = await graph(`${WABA_ID}/subscribed_apps`, token);
+  result.templates = await graph(`${WABA_ID}/message_templates?fields=name,status,category&limit=10`, token);
   if (url.searchParams.get("enviar") === "1") {
     result.envio_teste = await graph(`${phoneNumberId}/messages`, token, {
       method: "POST",
       body: JSON.stringify({
         messaging_product: "whatsapp",
+        messaging_account_id: WABA_ID,
         to: TEST_TO,
         type: "text",
         text: { body: "Teste de envio do painel Prisma IA. Se chegou, o envio está funcionando." },
