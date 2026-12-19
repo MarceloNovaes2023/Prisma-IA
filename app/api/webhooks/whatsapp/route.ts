@@ -77,7 +77,7 @@ export async function POST(request: Request) {
       const stamp = nowStamp();
       await db.prepare(
         "INSERT INTO messages (lead_id, direction, body, status, template_key, provider_id, author, created_at) VALUES (?, 'out', ?, ?, 'abertura', ?, 'system', ?)",
-      ).run(result.leadId, greeting, sent.ok ? "delivered" : "failed", sent.providerId ?? null, stamp);
+      ).run(result.leadId, greeting, sent.ok ? "sent" : "failed", sent.providerId ?? null, stamp);
       await db.prepare("UPDATE leads SET last_outbound_at = ? WHERE id = ?").run(stamp, result.leadId);
     }
   }
