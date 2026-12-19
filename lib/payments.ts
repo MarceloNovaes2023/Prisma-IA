@@ -241,7 +241,7 @@ export async function confirmPayment(code: string, source = "sandbox"): Promise<
   const sent = await sendWhatsAppText(lead.phone, confirmation);
   await db.prepare(
     "INSERT INTO messages (lead_id, direction, body, status, template_key, provider_id, author, created_at) VALUES (?, 'out', ?, ?, 'pagamento', ?, 'system', ?)",
-  ).run(lead.id, confirmation, sent.ok ? "delivered" : "failed", sent.providerId ?? null, paidAt);
+  ).run(lead.id, confirmation, sent.ok ? "sent" : "failed", sent.providerId ?? null, paidAt);
   await db.prepare("UPDATE leads SET last_outbound_at = ? WHERE id = ?").run(paidAt, lead.id);
 
   return { ok: true, message: "Pagamento confirmado e pedido liberado" };
