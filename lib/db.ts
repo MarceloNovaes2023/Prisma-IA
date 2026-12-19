@@ -141,7 +141,7 @@ CREATE TABLE IF NOT EXISTS leads (
   last_inbound_at TEXT,
   last_outbound_at TEXT
 );
-CREATE TABLE IF NOT EXISTS messages (
+CREATE TABLE IF NOT EXISTS webhook_events ( id TEXT PRIMARY KEY, provider TEXT NOT NULL, event_type TEXT NOT NULL, payload TEXT NOT NULL, received_at TEXT NOT NULL ); CREATE TABLE IF NOT EXISTS messages (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
   direction TEXT NOT NULL,
