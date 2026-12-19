@@ -269,7 +269,7 @@ export async function maybeAutoReply(leadId: number): Promise<{ replied: boolean
 
   await db.prepare(
     "INSERT INTO messages (lead_id, direction, body, status, template_key, provider_id, author, created_at) VALUES (?, 'out', ?, ?, 'ia', ?, 'ai', ?)",
-  ).run(leadId, draft.text, sent.ok ? "delivered" : "failed", sent.providerId ?? null, stamp);
+  ).run(leadId, draft.text, sent.ok ? "sent" : "failed", sent.providerId ?? null, stamp);
   await db.prepare("UPDATE leads SET last_outbound_at = ? WHERE id = ?").run(stamp, leadId);
 
   if (draft.handoff) {
