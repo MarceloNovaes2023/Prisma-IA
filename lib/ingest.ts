@@ -113,7 +113,7 @@ export async function startCadence(leadId: number, phone: string, verticalSlug: 
   const stamp = nowStamp();
   await db.prepare(
     "INSERT INTO messages (lead_id, direction, body, status, template_key, provider_id, created_at) VALUES (?, 'out', ?, ?, 'abertura', ?, ?)",
-  ).run(leadId, greeting, send.ok ? "delivered" : "failed", send.providerId ?? null, stamp);
+  ).run(leadId, greeting, send.ok ? "sent" : "failed", send.providerId ?? null, stamp);
   await db.prepare("UPDATE leads SET last_outbound_at = ? WHERE id = ?").run(stamp, leadId);
 
   const firstStep = vertical.cadence[1];
