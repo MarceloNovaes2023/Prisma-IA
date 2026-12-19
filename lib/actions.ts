@@ -50,7 +50,7 @@ export async function sendMessageAction(formData: FormData) {
   const db = await getDb();
   await db.prepare(
     "INSERT INTO messages (lead_id, direction, body, status, template_key, provider_id, created_at) VALUES (?, 'out', ?, ?, ?, ?, ?)",
-  ).run(leadId, body, result.ok ? "delivered" : "failed", null, result.providerId ?? null, nowStamp());
+  ).run(leadId, body, result.ok ? "sent" : "failed", null, result.providerId ?? null, nowStamp());
   await db.prepare("UPDATE leads SET last_outbound_at = ? WHERE id = ?").run(nowStamp(), leadId);
   await addEvent(leadId, "message.out", result.ok ? "Mensagem enviada" : `Falha no envio: ${result.error}`);
   refresh();
@@ -140,7 +140,7 @@ export async function createLeadAction(formData: FormData) {
   const send = await sendFollowupMessage(phone, greeting, name.split(" ")[0], ownerFirstName);
   await db.prepare(
     "INSERT INTO messages (lead_id, direction, body, status, template_key, provider_id, created_at) VALUES (?, 'out', ?, ?, ?, ?, ?)",
-  ).run(leadId, greeting, send.ok ? "delivered" : "failed", "abertura", send.providerId ?? null, createdAt);
+  ).run(leadId, greeting, send.ok ? "sent" : "failed", "abertura", send.providerId ?? null, createdAt);
   await db.prepare("UPDATE leads SET last_outbound_at = ? WHERE id = ?").run(createdAt, leadId);
   await addEvent(leadId, "lead.created", `Lead criado manualmente (${vertical.short})`);
 
@@ -224,7 +224,7 @@ export async function captureLeadAction(formData: FormData) {
   const send = await sendFollowupMessage(phone, greeting, name.split(" ")[0], "Time de atendimento");
   await db.prepare(
     "INSERT INTO messages (lead_id, direction, body, status, template_key, provider_id, created_at) VALUES (?, 'out', ?, ?, 'abertura', ?, ?)",
-  ).run(leadId, greeting, send.ok ? "delivered" : "failed", send.providerId ?? null, createdAt);
+  ).run(leadId, greeting, send.ok ? "sent" : "failed", send.providerId ?? null, createdAt);
   await db.prepare("UPDATE leads SET last_outbound_at = ? WHERE id = ?").run(createdAt, leadId);
   await addEvent(leadId, "lead.created", `Captado pelo formulário público de ${vertical.short}`);
 
@@ -271,7 +271,7 @@ export async function sendFollowupAction(formData: FormData) {
   ).run(
     lead.id,
     followup.template,
-    result.ok ? "delivered" : "failed",
+    result.ok ? "sent" : "failed",
     `cadência ${followup.step + 1}`,
     result.providerId ?? null,
     nowStamp(),
@@ -309,7 +309,7 @@ export async function runCadenceAction() {
     ).run(
       row.lead_id,
       row.template,
-      result.ok ? "delivered" : "failed",
+      result.ok ? "sent" : "failed",
       `cadência ${row.step + 1}`,
       result.providerId ?? null,
       nowStamp(),
@@ -373,7 +373,7 @@ export async function createBroadcastAction(formData: FormData) {
     const result = await sendWhatsAppText(lead.phone, body);
     await db.prepare(
       "INSERT INTO messages (lead_id, direction, body, status, template_key, provider_id, created_at) VALUES (?, 'out', ?, ?, ?, ?, ?)",
-    ).run(lead.id, body, result.ok ? "delivered" : "failed", "disparo", result.providerId ?? null, nowStamp());
+    ).run(lead.id, body, result.ok ? "sent" : "failed", "disparo", result.providerId ?? null, nowStamp());
     await db.prepare("UPDATE leads SET last_outbound_at = ? WHERE id = ?").run(nowStamp(), lead.id);
     if (result.ok) sent += 1;
   }
@@ -506,7 +506,7 @@ export async function createChargeAction(formData: FormData) {
     .prepare(
       "INSERT INTO messages (lead_id, direction, body, status, template_key, provider_id, author, created_at) VALUES (?, 'out', ?, ?, 'pagamento', ?, 'system', ?)",
     )
-    .run(leadId, body, sent.ok ? "delivered" : "failed", sent.providerId ?? null, nowStamp());
+    .run(leadId, body, sent.ok ? "sent" : "failed", sent.providerId ?? null, nowStamp());
   await (await getDb()).prepare("UPDATE leads SET last_outbound_at = ? WHERE id = ?").run(nowStamp(), leadId);
   await addEvent(leadId, "payment.created", `Cobrança ${result.payment.code} gerada (${result.provider})`);
 
