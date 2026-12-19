@@ -33,8 +33,7 @@ async function recordEvent(eventType: string, eventId: string | null, rawBody: s
       .prepare(
         "INSERT OR IGNORE INTO webhook_events (id, provider, event_type, payload, received_at) VALUES (?, 'ycloud', ?, ?, ?)",
       )
-      .bind(eventId ?? crypto.randomUUID(), eventType, rawBody, nowStamp())
-      .run();
+      .run(eventId ?? crypto.randomUUID(), eventType, rawBody, nowStamp());
   } catch {
     // Registro de auditoria nunca deve derrubar o webhook.
   }
@@ -95,8 +94,7 @@ export async function POST(request: Request) {
     const db = await getDb();
     await db
       .prepare("UPDATE messages SET status = ? WHERE provider_id = ? OR provider_id = ?")
-      .bind(update.status, update.providerId ?? "", update.wamid ?? "")
-      .run();
+      .run(update.status, update.providerId ?? "", update.wamid ?? "");
     return NextResponse.json({ ok: true, event: eventType, status: update.status });
   }
 
