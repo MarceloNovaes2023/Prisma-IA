@@ -1,4 +1,5 @@
-/** Adaptador da WhatsApp Cloud API (Meta) com modo sandbox local. */
+
+/** Adaptador WhatsApp: YCloud quando configurada, senão Cloud API (Meta) ou sandbox local. */import { isYCloudConfigured, sendYCloudText } from "./ycloud";
 
 export const GRAPH_VERSION = process.env.WHATSAPP_API_VERSION ?? "v21.0";
 
@@ -43,7 +44,7 @@ export type SendResult = {
   error?: string;
 };
 
-export async function sendWhatsAppText(to: string, body: string): Promise<SendResult> {
+export async function sendWhatsAppText(to: string, body: string): Promise<SendResult> { if (isYCloudConfigured()) { const r = await sendYCloudText(to, body); return { ok: r.ok, mode: "cloud", providerId: r.providerId, error: r.error }; }
   const provider = getProvider();
 
   if (provider.mode === "sandbox") {
