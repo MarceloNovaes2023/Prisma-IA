@@ -31,7 +31,7 @@ async function run(request: Request) {
     ).run(
       row.lead_id,
       row.template,
-      result.ok ? "delivered" : "failed",
+      result.ok ? "sent" : "failed",
       `cadência ${row.step + 1}`,
       result.providerId ?? null,
       nowStamp(),
