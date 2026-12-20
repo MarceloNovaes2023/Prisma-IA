@@ -47,6 +47,8 @@ jobs:
             echo "Secret PRISMA_ADMIN_PASSWORD gravado tambem no Pages prisma-ia-adk (painel)."
           else
             echo "::warning::Nao foi possivel gravar no Pages prisma-ia-adk com este token. Detalhe: $(head -c 400 "$RUNNER_TEMP/pages-secret.err" | tr '\n' ' ')"
+            echo "Projetos Pages visiveis para este token:"
+            (cd "$RUNNER_TEMP" && npx --yes wrangler@4 pages project list) || true
           fi
           codigo=""
           for tentativa in $(seq 1 12); do
@@ -70,6 +72,8 @@ jobs:
           YCLOUD_FROM: ${{ secrets.YCLOUD_FROM }}
         run: |
           set -euo pipefail
+          echo "Bancos D1 visiveis para este token:"
+          npx --yes wrangler@4 d1 list || true
           cat > "$RUNNER_TEMP/responder-teste.mjs" <<'JS'
           import { execFileSync } from 'node:child_process';
 
@@ -90,9 +94,25 @@ jobs:
           console.log(`Colunas de leads: ${leadCols.join(', ')}`);
           console.log(`Colunas de messages: ${msgCols.join(', ')}`);
 
-          const leads = d1("SELECT * FROM leads WHERE phone LIKE '%9739' ORDER BY id DESC LIMIT 5");
+          const leads = d1("SELECT * FROM leads WHERE replace(replace(replace(replace(replace(phone, ' ', ''), '-', ''), '(', ''), ')', ''), '+', '') LIKE '%9739' ORDER BY id DESC LIMIT 5");
           if (!leads.length) {
-            console.error('::error::Nenhum lead com telefone final 9739 encontrado no D1.');
+            console.log('Diagnostico: ultimos leads (somente final do telefone):');
+            for (const l of d1("SELECT id, name, substr(phone, -4) AS final4, stage, last_inbound_at, created_at FROM leads ORDER BY id DESC LIMIT 10")) {
+              console.log(`lead ${l.id} | ${l.name || '(sem nome)'} | final ${l.final4} | stage ${l.stage} | last_inbound ${l.last_inbound_at} | criado ${l.created_at}`);
+            }
+            console.log('Diagnostico: ultimas mensagens:');
+            for (const m of d1("SELECT m.id, m.direction, substr(l.phone, -4) AS final4, m.body, m.created_at FROM messages m LEFT JOIN leads l ON l.id = m.lead_id ORDER BY m.id DESC LIMIT 10")) {
+              console.log(`msg ${m.id} | ${m.direction} | final ${m.final4} | [${m.created_at}] ${m.body}`);
+            }
+            try {
+              console.log('Diagnostico: ultimos eventos de webhook:');
+              for (const e of d1("SELECT id, event_type, received_at, CASE WHEN payload LIKE '%9739%' THEN 'contem 9739' ELSE 'sem 9739' END AS tem9739 FROM webhook_events ORDER BY id DESC LIMIT 10")) {
+                console.log(`evento ${e.id} | ${e.event_type} | ${e.received_at} | ${e.tem9739}`);
+              }
+            } catch (err) {
+              console.log(`Sem leitura de webhook_events: ${String(err).slice(0, 200)}`);
+            }
+            console.error('::error::Nenhum lead com telefone final 9739 encontrado no D1 prisma-ia-db.');
             process.exit(1);
           }
           const lead = leads[0];
@@ -145,9 +165,13 @@ jobs:
           d1(`INSERT INTO messages (${cols.join(', ')}) VALUES (${cols.map((c) => values[c]).join(', ')})`);
           const updates = [];
           if (leadCols.includes('status')) updates.push("status = 'em_atendimento'");
+          if (leadCols.includes('stage')) updates.push("stage = 'em_atendimento'");
           if (leadCols.includes('last_message_at')) updates.push('last_message_at = CURRENT_TIMESTAMP');
           if (leadCols.includes('updated_at')) updates.push('updated_at = CURRENT_TIMESTAMP');
-          if (updates.length) d1(`UPDATE leads SET ${updates.join(', ')} WHERE id = ${Number(lead.id)}`);
+          if (updates.length) {
+            try { d1(`UPDATE leads SET ${updates.join(', ')} WHERE id = ${Number(lead.id)}`); }
+            catch (err) { console.log(`Aviso: nao atualizou o lead apos o envio: ${String(err).slice(0, 200)}`); }
+          }
           console.log(`Resposta de teste enviada via YCloud para o telefone final 9739. provider_id: ${providerId || '(nao retornado)'}. Mensagem registrada no D1 como outbound/painel.`);
           JS
           node "$RUNNER_TEMP/responder-teste.mjs"
