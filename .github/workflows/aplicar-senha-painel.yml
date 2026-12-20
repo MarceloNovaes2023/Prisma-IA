@@ -1,0 +1,47 @@
+name: Aplicar senha do painel (definida pelo Marcelo)
+
+# A senha nunca fica no codigo nem aparece nos logs: o Marcelo a define
+# como segredo de ambiente PRISMA_ADMIN_PASSWORD (environment: production)
+# no GitHub, e este fluxo apenas a aplica no Worker e testa o login.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  aplicar:
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      PRISMA_ADMIN_PASSWORD: ${{ secrets.PRISMA_ADMIN_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Validar e aplicar a senha no Worker
+        run: |
+          if [ -z "$PRISMA_ADMIN_PASSWORD" ] || [ "${#PRISMA_ADMIN_PASSWORD}" -lt 12 ]; then
+            echo "::error::Defina o segredo de ambiente PRISMA_ADMIN_PASSWORD (production) com pelo menos 12 caracteres antes de rodar este fluxo."
+            exit 1
+          fi
+          printf '%s' "$PRISMA_ADMIN_PASSWORD" | npx wrangler secret put PRISMA_ADMIN_PASSWORD
+      - name: Testar o login do painel (sem mostrar a senha)
+        run: |
+          URL="https://prisma-ia.novaesmoda.workers.dev/"
+          SEM_SENHA=$(curl -s -o /dev/null -w '%{http_code}' "$URL")
+          echo "Sem login: HTTP $SEM_SENHA (esperado 401)"
+          for tentativa in 1 2 3 4 5 6; do
+            COM_SENHA=$(curl -s -o /dev/null -w '%{http_code}' -u "prisma:$PRISMA_ADMIN_PASSWORD" "$URL")
+            echo "Com login (tentativa $tentativa): HTTP $COM_SENHA (esperado 200)"
+            if [ "$COM_SENHA" = "200" ]; then break; fi
+            sleep 10
+          done
+          test "$SEM_SENHA" = "401"
+          test "$COM_SENHA" = "200"
+          echo "Login do painel OK: usuario 'prisma' com a senha definida pelo Marcelo."
