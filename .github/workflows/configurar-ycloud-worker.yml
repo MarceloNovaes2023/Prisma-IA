@@ -1,0 +1,72 @@
+name: Configurar YCloud no Worker
+
+# Plano B: grava os secrets da YCloud no Worker prisma-ia usando o
+# CLOUDFLARE_API_TOKEN ja cadastrado no GitHub, sem login com senha
+# na Cloudflare. Valores nunca sao impressos nos logs.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  configurar-ycloud:
+    name: Gravar secrets YCloud (wrangler secret bulk)
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validar secrets presentes (sem expor valores)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          YCLOUD_API_KEY: ${{ secrets.YCLOUD_API_KEY }}
+          YCLOUD_FROM: ${{ secrets.YCLOUD_FROM }}
+          YCLOUD_WABA_ID: ${{ secrets.YCLOUD_WABA_ID }}
+          YCLOUD_WEBHOOK_SECRET: ${{ secrets.YCLOUD_WEBHOOK_SECRET }}
+        run: |
+          for nome in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID YCLOUD_API_KEY YCLOUD_FROM YCLOUD_WABA_ID YCLOUD_WEBHOOK_SECRET; do
+            if [ -z "${!nome}" ]; then
+              echo "::error::Secret $nome ausente ou vazio."
+              exit 1
+            fi
+          done
+          echo "Todos os secrets necessarios estao presentes."
+
+      - name: Gravar secrets YCloud no Worker prisma-ia
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          YCLOUD_API_KEY: ${{ secrets.YCLOUD_API_KEY }}
+          YCLOUD_FROM: ${{ secrets.YCLOUD_FROM }}
+          YCLOUD_WABA_ID: ${{ secrets.YCLOUD_WABA_ID }}
+          YCLOUD_WEBHOOK_SECRET: ${{ secrets.YCLOUD_WEBHOOK_SECRET }}
+        run: |
+          umask 077
+          arquivo="$RUNNER_TEMP/ycloud-secrets.json"
+          trap 'rm -f "$arquivo"' EXIT
+          node -e 'const fs = require("fs"); const chaves = ["YCLOUD_API_KEY", "YCLOUD_FROM", "YCLOUD_WABA_ID", "YCLOUD_WEBHOOK_SECRET"]; const obj = {}; for (const chave of chaves) obj[chave] = process.env[chave]; fs.writeFileSync(process.env.RUNNER_TEMP + "/ycloud-secrets.json", JSON.stringify(obj));'
+          npx --yes wrangler@4 secret bulk "$arquivo" --name prisma-ia
+          echo "Secrets YCloud gravados no Worker prisma-ia."
+
+      - name: Verificar endpoint do webhook (configured:true)
+        run: |
+          for tentativa in $(seq 1 12); do
+            resposta=$(curl -fsS https://prisma-ia.novaesmoda.workers.dev/api/webhooks/ycloud || true)
+            echo "Tentativa $tentativa: $resposta"
+            if echo "$resposta" | grep -q '"configured":true'; then
+              echo "Worker configurado: configured:true"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::Endpoint nao retornou configured:true apos gravar os secrets."
+          exit 1
