@@ -1,0 +1,133 @@
+name: Trocar senha admin e responder teste WhatsApp
+
+# Gera uma senha forte dentro do proprio workflow, mascara o valor nos
+# logs e grava o secret PRISMA_ADMIN_PASSWORD no GitHub (environment
+# production, quando o token permite), no Worker prisma-ia e no Pages
+# do painel prisma-ia-adk. Depois confere a conversa WhatsApp final
+# 9739 no D1 e envia a resposta de teste aprovada via YCloud,
+# registrando a mensagem enviada. O valor da senha nunca e impresso.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  trocar-senha-e-responder:
+    name: Gerar senha, gravar secrets e responder final 9739
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Gerar senha forte e gravar secrets sem expor o valor
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          SENHA="$(node -e "process.stdout.write(require('crypto').randomBytes(36).toString('base64url'))")"
+          echo "::add-mask::$SENHA"
+          echo "Senha forte gerada dentro do workflow (valor mascarado nos logs)."
+          if printf '%s' "$SENHA" | gh secret set PRISMA_ADMIN_PASSWORD --env production --repo "$GITHUB_REPOSITORY" 2>"$RUNNER_TEMP/gh-secret.err"; then
+            echo "Secret PRISMA_ADMIN_PASSWORD gravado no environment production do GitHub."
+          else
+            echo "::warning::O token do workflow nao tem permissao para gravar secrets no GitHub; seguindo para gravar no Worker. Detalhe: $(head -c 300 "$RUNNER_TEMP/gh-secret.err" | tr '\n' ' ')"
+          fi
+          printf '%s' "$SENHA" | npx --yes wrangler@4 secret put PRISMA_ADMIN_PASSWORD --name prisma-ia
+          echo "Secret PRISMA_ADMIN_PASSWORD gravado no Worker prisma-ia."
+          if printf '%s' "$SENHA" | npx --yes wrangler@4 pages secret put PRISMA_ADMIN_PASSWORD --project-name prisma-ia-adk 2>"$RUNNER_TEMP/pages-secret.err"; then
+            echo "Secret PRISMA_ADMIN_PASSWORD gravado tambem no Pages prisma-ia-adk (painel)."
+          else
+            echo "::warning::Nao foi possivel gravar no Pages prisma-ia-adk com este token. Detalhe: $(head -c 300 "$RUNNER_TEMP/pages-secret.err" | tr '\n' ' ')"
+          fi
+          codigo=""
+          for tentativa in $(seq 1 12); do
+            codigo="$(curl -s -o /dev/null -w '%{http_code}' -u "prisma:$SENHA" https://prisma-ia.novaesmoda.workers.dev/inbox || true)"
+            echo "Tentativa $tentativa: HTTP $codigo em /inbox com a nova senha."
+            if [ "$codigo" = "200" ]; then break; fi
+            sleep 5
+          done
+          if [ "$codigo" != "200" ]; then
+            echo "::error::Nova senha nao autenticou no Worker (HTTP $codigo)."
+            exit 1
+          fi
+          echo "Nova senha autenticou no painel do Worker (HTTP 200 em /inbox)."
+          unset SENHA
+
+      - name: Conferir conversa final 9739 e responder teste aprovado
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          YCLOUD_API_KEY: ${{ secrets.YCLOUD_API_KEY }}
+          YCLOUD_FROM: ${{ secrets.YCLOUD_FROM }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/responder-teste.mjs" <<'JS'
+          import { execFileSync } from 'node:child_process';
+
+          function d1(sql) {
+            const out = execFileSync(
+              'npx',
+              ['--yes', 'wrangler@4', 'd1', 'execute', 'prisma-ia-db', '--remote', '--json', '--command', sql],
+              { encoding: 'utf8', env: process.env, stdio: ['ignore', 'pipe', 'inherit'] }
+            );
+            const parsed = JSON.parse(out.slice(out.indexOf('[')));
+            return parsed[0]?.results ?? [];
+          }
+          const esc = (s) => String(s).replace(/'/g, "''");
+          const reply = 'Olá! Recebemos sua mensagem de teste pelo Prisma IA. A integração com o WhatsApp está funcionando. Obrigado!';
+
+          const leads = d1("SELECT id, name, phone, status, updated_at FROM leads WHERE phone LIKE '%9739' ORDER BY updated_at DESC LIMIT 5");
+          if (!leads.length) {
+            console.error('::error::Nenhum lead com telefone final 9739 encontrado no D1.');
+            process.exit(1);
+          }
+          const lead = leads[0];
+          console.log(`Conversa encontrada: lead ${lead.id}, nome ${lead.name || '(sem nome)'}, telefone final ${String(lead.phone).slice(-4)}, status ${lead.status}, atualizado em ${lead.updated_at}. Leads com final 9739: ${leads.length}.`);
+
+          const msgs = d1(`SELECT id, direction, body, status, author, created_at FROM messages WHERE lead_id = ${Number(lead.id)} ORDER BY id DESC LIMIT 10`);
+          console.log('Ultimas mensagens da conversa (mais antiga para mais nova):');
+          for (const m of [...msgs].reverse()) {
+            console.log(`[${m.created_at}] ${m.direction} (${m.author || '-'} / ${m.status || '-'}): ${m.body}`);
+          }
+          const lastInbound = msgs.find((m) => m.direction === 'inbound');
+          if (!lastInbound) {
+            console.error('::error::Conversa final 9739 sem mensagem recebida (inbound).');
+            process.exit(1);
+          }
+          const already = msgs.some((m) => m.direction === 'outbound' && m.body === reply && m.id > lastInbound.id);
+          if (already) {
+            console.log('Resposta de teste ja enviada apos a ultima mensagem recebida; nao reenviar.');
+            process.exit(0);
+          }
+
+          const digits = (v) => String(v || '').replace(/\D/g, '');
+          const res = await fetch('https://api.ycloud.com/v2/whatsapp/messages/sendDirectly', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-API-Key': process.env.YCLOUD_API_KEY },
+            body: JSON.stringify({
+              from: `+${digits(process.env.YCLOUD_FROM)}`,
+              to: `+${digits(lead.phone)}`,
+              type: 'text',
+              text: { body: reply, preview_url: false },
+            }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            console.error(`::error::YCloud recusou o envio (HTTP ${res.status}): ${JSON.stringify(data).slice(0, 500)}`);
+            process.exit(1);
+          }
+          const providerId = data?.id || data?.wamid || data?.messageId || null;
+          d1(`INSERT INTO messages (lead_id, direction, body, status, provider_id, author) VALUES (${Number(lead.id)}, 'outbound', '${esc(reply)}', 'sent', ${providerId ? `'${esc(providerId)}'` : 'NULL'}, 'painel')`);
+          d1(`UPDATE leads SET status = 'em_atendimento', last_message_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ${Number(lead.id)}`);
+          console.log(`Resposta de teste enviada via YCloud para o telefone final 9739. provider_id: ${providerId || '(nao retornado)'}. Mensagem registrada no D1 como outbound/painel.`);
+          JS
+          node "$RUNNER_TEMP/responder-teste.mjs"
