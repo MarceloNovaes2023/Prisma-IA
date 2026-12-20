@@ -2,10 +2,11 @@ name: Trocar senha admin e responder teste WhatsApp
 
 # Gera uma senha forte dentro do proprio workflow, mascara o valor nos
 # logs e grava o secret PRISMA_ADMIN_PASSWORD no GitHub (environment
-# production, quando o token permite), no Worker prisma-ia e no Pages
-# do painel prisma-ia-adk. Depois confere a conversa WhatsApp final
-# 9739 no D1 e envia a resposta de teste aprovada via YCloud,
-# registrando a mensagem enviada. O valor da senha nunca e impresso.
+# production, quando o token permite) e no Worker prisma-ia. Depois
+# confere a conversa de teste WhatsApp (numero comercial final 9739;
+# lead remetente final 7386) no D1 e envia a resposta de teste
+# aprovada via YCloud, registrando a mensagem. O valor da senha
+# nunca e impresso.
 on:
   workflow_dispatch:
 
@@ -14,7 +15,7 @@ permissions:
 
 jobs:
   trocar-senha-e-responder:
-    name: Gerar senha, gravar secrets e responder final 9739
+    name: Gerar senha, gravar secret e responder teste final 7386
     runs-on: ubuntu-latest
     environment: production
     steps:
@@ -26,7 +27,7 @@ jobs:
         with:
           node-version: 22
 
-      - name: Gerar senha forte e gravar secrets sem expor o valor
+      - name: Gerar senha forte e gravar secret sem expor o valor
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -43,13 +44,6 @@ jobs:
           fi
           printf '%s' "$SENHA" | npx --yes wrangler@4 secret put PRISMA_ADMIN_PASSWORD --name prisma-ia
           echo "Secret PRISMA_ADMIN_PASSWORD gravado no Worker prisma-ia."
-          if (cd "$RUNNER_TEMP" && printf '%s' "$SENHA" | npx --yes wrangler@4 pages secret put PRISMA_ADMIN_PASSWORD --project-name prisma-ia-adk) 2>"$RUNNER_TEMP/pages-secret.err"; then
-            echo "Secret PRISMA_ADMIN_PASSWORD gravado tambem no Pages prisma-ia-adk (painel)."
-          else
-            echo "::warning::Nao foi possivel gravar no Pages prisma-ia-adk com este token. Detalhe: $(head -c 400 "$RUNNER_TEMP/pages-secret.err" | tr '\n' ' ')"
-            echo "Projetos Pages visiveis para este token:"
-            (cd "$RUNNER_TEMP" && npx --yes wrangler@4 pages project list) || true
-          fi
           codigo=""
           for tentativa in $(seq 1 12); do
             codigo="$(curl -s -o /dev/null -w '%{http_code}' -u "prisma:$SENHA" https://prisma-ia.novaesmoda.workers.dev/inbox || true)"
@@ -64,7 +58,7 @@ jobs:
           echo "Nova senha autenticou no painel do Worker (HTTP 200 em /inbox)."
           unset SENHA
 
-      - name: Conferir conversa final 9739 e responder teste aprovado
+      - name: Conferir conversa de teste e responder lead final 7386
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -72,8 +66,6 @@ jobs:
           YCLOUD_FROM: ${{ secrets.YCLOUD_FROM }}
         run: |
           set -euo pipefail
-          echo "Bancos D1 visiveis para este token:"
-          npx --yes wrangler@4 d1 list || true
           cat > "$RUNNER_TEMP/responder-teste.mjs" <<'JS'
           import { execFileSync } from 'node:child_process';
 
@@ -87,50 +79,28 @@ jobs:
             return parsed[0]?.results ?? [];
           }
           const esc = (s) => String(s).replace(/'/g, "''");
-          const reply = 'Olá! Recebemos sua mensagem de teste pelo Prisma IA. A integração com o WhatsApp está funcionando. Obrigado!';
+          const reply = 'Boa tarde, Marcelo! Tudo bem por aqui. Recebemos sua mensagem de teste pelo Prisma IA e a integração com o WhatsApp está funcionando. Obrigado!';
 
-          const leadCols = d1('PRAGMA table_info(leads)').map((c) => c.name);
           const msgCols = d1('PRAGMA table_info(messages)').map((c) => c.name);
-          console.log(`Colunas de leads: ${leadCols.join(', ')}`);
-          console.log(`Colunas de messages: ${msgCols.join(', ')}`);
-
-          const leads = d1("SELECT * FROM leads WHERE replace(replace(replace(replace(replace(phone, ' ', ''), '-', ''), '(', ''), ')', ''), '+', '') LIKE '%9739' ORDER BY id DESC LIMIT 5");
+          const leads = d1("SELECT * FROM leads WHERE replace(replace(replace(replace(replace(phone, ' ', ''), '-', ''), '(', ''), ')', ''), '+', '') LIKE '%7386' ORDER BY id DESC LIMIT 5");
           if (!leads.length) {
-            console.log('Diagnostico: ultimos leads (somente final do telefone):');
-            for (const l of d1("SELECT id, name, substr(phone, -4) AS final4, stage, last_inbound_at, created_at FROM leads ORDER BY id DESC LIMIT 10")) {
-              console.log(`lead ${l.id} | ${l.name || '(sem nome)'} | final ${l.final4} | stage ${l.stage} | last_inbound ${l.last_inbound_at} | criado ${l.created_at}`);
-            }
-            console.log('Diagnostico: ultimas mensagens:');
-            for (const m of d1("SELECT m.id, m.direction, substr(l.phone, -4) AS final4, m.body, m.created_at FROM messages m LEFT JOIN leads l ON l.id = m.lead_id ORDER BY m.id DESC LIMIT 10")) {
-              console.log(`msg ${m.id} | ${m.direction} | final ${m.final4} | [${m.created_at}] ${m.body}`);
-            }
-            try {
-              console.log('Diagnostico: ultimos eventos de webhook:');
-              for (const e of d1("SELECT id, event_type, received_at, CASE WHEN payload LIKE '%9739%' THEN 'contem 9739' ELSE 'sem 9739' END AS tem9739 FROM webhook_events ORDER BY id DESC LIMIT 10")) {
-                console.log(`evento ${e.id} | ${e.event_type} | ${e.received_at} | ${e.tem9739}`);
-              }
-            } catch (err) {
-              console.log(`Sem leitura de webhook_events: ${String(err).slice(0, 200)}`);
-            }
-            console.error('::error::Nenhum lead com telefone final 9739 encontrado no D1 prisma-ia-db.');
+            console.error('::error::Nenhum lead com telefone final 7386 encontrado no D1 prisma-ia-db.');
             process.exit(1);
           }
           const lead = leads[0];
-          console.log(`Conversa encontrada: lead ${lead.id}, nome ${lead.name || '(sem nome)'}, telefone final ${String(lead.phone).slice(-4)}. Leads com final 9739: ${leads.length}.`);
+          console.log(`Conversa de teste encontrada: lead ${lead.id}, nome ${lead.name || '(sem nome)'}, telefone final ${String(lead.phone).slice(-4)} (numero comercial final 9739).`);
 
           const msgs = d1(`SELECT * FROM messages WHERE lead_id = ${Number(lead.id)} ORDER BY id DESC LIMIT 10`);
-          const dir = (m) => m.direction || m.type || '';
-          const body = (m) => m.body || m.text || m.content || '';
           console.log('Ultimas mensagens da conversa (mais antiga para mais nova):');
           for (const m of [...msgs].reverse()) {
-            console.log(`[${m.created_at || '-'}] ${dir(m)} (${m.author || '-'} / ${m.status || '-'}): ${body(m)}`);
+            console.log(`[${m.created_at || '-'}] ${m.direction} (${m.author || '-'} / ${m.status || '-'}): ${m.body}`);
           }
-          const lastInbound = msgs.find((m) => dir(m) === 'inbound');
+          const lastInbound = msgs.find((m) => m.direction === 'in');
           if (!lastInbound) {
-            console.error('::error::Conversa final 9739 sem mensagem recebida (inbound).');
+            console.error('::error::Conversa final 7386 sem mensagem recebida.');
             process.exit(1);
           }
-          const already = msgs.some((m) => dir(m) === 'outbound' && body(m) === reply && m.id > lastInbound.id);
+          const already = msgs.some((m) => m.direction === 'out' && m.body === reply && m.id > lastInbound.id);
           if (already) {
             console.log('Resposta de teste ja enviada apos a ultima mensagem recebida; nao reenviar.');
             process.exit(0);
@@ -155,7 +125,7 @@ jobs:
           const providerId = data?.id || data?.wamid || data?.messageId || null;
           const values = {
             lead_id: Number(lead.id),
-            direction: "'outbound'",
+            direction: "'out'",
             body: `'${esc(reply)}'`,
             status: "'sent'",
             provider_id: providerId ? `'${esc(providerId)}'` : 'NULL',
@@ -163,15 +133,11 @@ jobs:
           };
           const cols = Object.keys(values).filter((c) => msgCols.includes(c));
           d1(`INSERT INTO messages (${cols.join(', ')}) VALUES (${cols.map((c) => values[c]).join(', ')})`);
-          const updates = [];
-          if (leadCols.includes('status')) updates.push("status = 'em_atendimento'");
-          if (leadCols.includes('stage')) updates.push("stage = 'em_atendimento'");
-          if (leadCols.includes('last_message_at')) updates.push('last_message_at = CURRENT_TIMESTAMP');
-          if (leadCols.includes('updated_at')) updates.push('updated_at = CURRENT_TIMESTAMP');
-          if (updates.length) {
-            try { d1(`UPDATE leads SET ${updates.join(', ')} WHERE id = ${Number(lead.id)}`); }
-            catch (err) { console.log(`Aviso: nao atualizou o lead apos o envio: ${String(err).slice(0, 200)}`); }
+          try {
+            d1(`UPDATE leads SET last_outbound_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ${Number(lead.id)}`);
+          } catch (err) {
+            console.log(`Aviso: nao atualizou o lead apos o envio: ${String(err).slice(0, 200)}`);
           }
-          console.log(`Resposta de teste enviada via YCloud para o telefone final 9739. provider_id: ${providerId || '(nao retornado)'}. Mensagem registrada no D1 como outbound/painel.`);
+          console.log(`Resposta de teste enviada via YCloud para o lead final 7386. provider_id: ${providerId || '(nao retornado)'}. Mensagem registrada no D1 como out/painel.`);
           JS
           node "$RUNNER_TEMP/responder-teste.mjs"
