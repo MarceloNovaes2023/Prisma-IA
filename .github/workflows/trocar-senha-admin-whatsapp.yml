@@ -5,10 +5,20 @@ name: Trocar senha admin e responder teste WhatsApp
 # production, quando o token permite) e no Worker prisma-ia. Depois
 # confere a conversa de teste WhatsApp (numero comercial final 9739;
 # lead remetente final 7386) no D1 e envia a resposta de teste
-# aprovada via YCloud, registrando a mensagem. O valor da senha
-# nunca e impresso.
+# aprovada via YCloud, registrando a mensagem. O modo
+# apenas-registrar so grava no D1 uma resposta ja enviada, sem
+# reenviar. O valor da senha nunca e impresso.
 on:
   workflow_dispatch:
+    inputs:
+      modo:
+        description: responder envia via YCloud; apenas-registrar so grava no D1
+        required: true
+        default: responder
+        type: choice
+        options:
+          - responder
+          - apenas-registrar
 
 permissions:
   contents: read
@@ -64,6 +74,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           YCLOUD_API_KEY: ${{ secrets.YCLOUD_API_KEY }}
           YCLOUD_FROM: ${{ secrets.YCLOUD_FROM }}
+          MODO: ${{ inputs.modo }}
         run: |
           set -euo pipefail
           cat > "$RUNNER_TEMP/responder-teste.mjs" <<'JS'
@@ -80,6 +91,8 @@ jobs:
           }
           const esc = (s) => String(s).replace(/'/g, "''");
           const reply = 'Boa tarde, Marcelo! Tudo bem por aqui. Recebemos sua mensagem de teste pelo Prisma IA e a integração com o WhatsApp está funcionando. Obrigado!';
+          const modo = process.env.MODO || 'responder';
+          console.log(`Modo: ${modo}`);
 
           const msgCols = d1('PRAGMA table_info(messages)').map((c) => c.name);
           const leads = d1("SELECT * FROM leads WHERE replace(replace(replace(replace(replace(phone, ' ', ''), '-', ''), '(', ''), ')', ''), '+', '') LIKE '%7386' ORDER BY id DESC LIMIT 5");
@@ -102,27 +115,33 @@ jobs:
           }
           const already = msgs.some((m) => m.direction === 'out' && m.body === reply && m.id > lastInbound.id);
           if (already) {
-            console.log('Resposta de teste ja enviada apos a ultima mensagem recebida; nao reenviar.');
+            console.log('Resposta de teste ja registrada apos a ultima mensagem recebida; nada a fazer.');
             process.exit(0);
           }
 
-          const digits = (v) => String(v || '').replace(/\D/g, '');
-          const res = await fetch('https://api.ycloud.com/v2/whatsapp/messages/sendDirectly', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-API-Key': process.env.YCLOUD_API_KEY },
-            body: JSON.stringify({
-              from: `+${digits(process.env.YCLOUD_FROM)}`,
-              to: `+${digits(lead.phone)}`,
-              type: 'text',
-              text: { body: reply, preview_url: false },
-            }),
-          });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) {
-            console.error(`::error::YCloud recusou o envio (HTTP ${res.status}): ${JSON.stringify(data).slice(0, 500)}`);
-            process.exit(1);
+          let providerId = null;
+          if (modo === 'apenas-registrar') {
+            console.log('Modo apenas-registrar: resposta ja enviada via YCloud em execucao anterior; nao reenviar, so gravar no D1.');
+          } else {
+            const digits = (v) => String(v || '').replace(/\D/g, '');
+            const res = await fetch('https://api.ycloud.com/v2/whatsapp/messages/sendDirectly', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'X-API-Key': process.env.YCLOUD_API_KEY },
+              body: JSON.stringify({
+                from: `+${digits(process.env.YCLOUD_FROM)}`,
+                to: `+${digits(lead.phone)}`,
+                type: 'text',
+                text: { body: reply, preview_url: false },
+              }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+              console.error(`::error::YCloud recusou o envio (HTTP ${res.status}): ${JSON.stringify(data).slice(0, 500)}`);
+              process.exit(1);
+            }
+            providerId = data?.id || data?.wamid || data?.messageId || null;
+            console.log(`Resposta enviada via YCloud. provider_id: ${providerId || '(nao retornado)'}`);
           }
-          const providerId = data?.id || data?.wamid || data?.messageId || null;
           const values = {
             lead_id: Number(lead.id),
             direction: "'out'",
@@ -130,14 +149,18 @@ jobs:
             status: "'sent'",
             provider_id: providerId ? `'${esc(providerId)}'` : 'NULL',
             author: "'painel'",
+            created_at: 'CURRENT_TIMESTAMP',
           };
           const cols = Object.keys(values).filter((c) => msgCols.includes(c));
           d1(`INSERT INTO messages (${cols.join(', ')}) VALUES (${cols.map((c) => values[c]).join(', ')})`);
           try {
             d1(`UPDATE leads SET last_outbound_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ${Number(lead.id)}`);
           } catch (err) {
-            console.log(`Aviso: nao atualizou o lead apos o envio: ${String(err).slice(0, 200)}`);
+            console.log(`Aviso: nao atualizou o lead apos o registro: ${String(err).slice(0, 200)}`);
           }
-          console.log(`Resposta de teste enviada via YCloud para o lead final 7386. provider_id: ${providerId || '(nao retornado)'}. Mensagem registrada no D1 como out/painel.`);
+          const confirm = d1(`SELECT id, direction, body, status, author, created_at FROM messages WHERE lead_id = ${Number(lead.id)} ORDER BY id DESC LIMIT 3`);
+          console.log('Conferencia final no D1 (mais nova primeiro):');
+          for (const m of confirm) console.log(`[${m.created_at}] ${m.direction} (${m.author} / ${m.status}): ${m.body}`);
+          console.log('Resposta de teste registrada no D1 como out/painel para o lead final 7386.');
           JS
           node "$RUNNER_TEMP/responder-teste.mjs"
